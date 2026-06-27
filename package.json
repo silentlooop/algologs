@@ -1,0 +1,15 @@
+{
+    "name": "algologs",
+    "private": true,
+    "version": "0.0.0",
+    "type": "module",
+    "workspaces": [
+        "client",
+        "server"
+    ],
+    "scripts": {
+        "dev": "npm --prefix client run dev",
+        "build": "npm --prefix client run build",
+        "preview": "npm --prefix client run preview"
+    }
+}

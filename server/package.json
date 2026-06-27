@@ -1,0 +1,10 @@
+{
+    "name": "algologs-server",
+    "private": true,
+    "version": "0.0.0",
+    "type": "module",
+    "scripts": {
+        "dev": "node src/index.js",
+        "start": "node src/index.js"
+    }
+}
