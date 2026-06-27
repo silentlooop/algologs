@@ -62,7 +62,7 @@ export default function LandingPage() {
                 className="relative flex min-h-screen w-full items-center justify-center overflow-hidden px-6">
                 <div className="mx-auto flex max-w-3xl -mt-20 flex-col items-center text-center">
                     <p className="text-[0.8rem] uppercase tracking-tight text-ink-muted">FOR DSA LEARNERS & ENGINEERS</p>
-                    <h1 className="mt-3 font-sans text-4xl font-bold leading-[0.95] tracking-tighter text-ink sm:text-6xl lg:text-6xl">
+                    <h1 className="mt-3 font-sans text-4xl font-medium leading-[0.95] tracking-tighter text-ink sm:text-6xl lg:text-6xl">
                         understand your code, <em>deeply</em>.
                     </h1>
                     <p className="mt-4 max-w-[540px] font-geist-pixel-square text-base leading-7 tracking-tight text-ink-secondary sm:text-lg">
