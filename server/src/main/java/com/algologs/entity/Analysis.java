@@ -86,6 +86,10 @@ public class Analysis {
     @Column(name = "client_ip", length = 45)
     private String clientIp;
 
+    /** "Algorithm type" dropdown value sent by the client; a hint for the LLM only, null for Auto-detect. */
+    @Column(name = "algorithm_type_hint", length = 50)
+    private String algorithmTypeHint;
+
     @Column(name = "retry_count", nullable = false)
     private int retryCount;
 
@@ -267,6 +271,14 @@ public class Analysis {
 
     public void setClientIp(String clientIp) {
         this.clientIp = clientIp;
+    }
+
+    public String getAlgorithmTypeHint() {
+        return algorithmTypeHint;
+    }
+
+    public void setAlgorithmTypeHint(String algorithmTypeHint) {
+        this.algorithmTypeHint = algorithmTypeHint;
     }
 
     public int getRetryCount() {

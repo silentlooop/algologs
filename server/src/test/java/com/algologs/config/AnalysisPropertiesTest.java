@@ -49,6 +49,7 @@ class AnalysisPropertiesTest {
 
         assertThat(props.rateLimit().perMinute()).isEqualTo(5);
         assertThat(props.rateLimit().perDay()).isEqualTo(50);
+        assertThat(props.rateLimit().trustedProxyHops()).isEqualTo(1);
         assertThat(props.queue().maxLength()).isEqualTo(200);
         assertThat(props.queue().key()).isNotBlank();
         assertThat(props.worker().concurrency()).isEqualTo(1);
