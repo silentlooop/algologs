@@ -50,7 +50,7 @@ Errors use one body shape, `ErrorResponse { status, error, message, fieldErrors?
 | --- | --- | --- |
 | 400 | `VALIDATION_FAILED` / `MALFORMED_REQUEST` / `BAD_PARAMETER` | blank code, code over 20 KB (UTF-8 bytes), hint over 50 chars, bad JSON, non-numeric id |
 | 404 | `NOT_FOUND` | unknown analysis id |
-| 429 | `RATE_LIMITED` | more than 5 submissions/min or 50/day from one client IP (`Retry-After` header set) |
+| 429 | `RATE_LIMITED` | more than 5 submissions/min or 50/day from one client IP (`Retry-After` header set; see [Rate limiting](#rate-limiting)) |
 | 503 | `QUEUE_FULL` | 200 jobs already queued (`Retry-After: 60`) |
 
 ### Live progress (STOMP)
@@ -65,6 +65,16 @@ Connect to `/ws` (SockJS) and subscribe to `/topic/analyses/{id}`. Events are fl
 | `ERROR` | `jobId`, `status: "FAILED"`, `errorCode`, `errorMessage` |
 
 Only the server publishes; client `SEND`s to `/topic/**` are dropped. The worker publishes through `ProgressPublisher` (`publishStatus`, `publishMeasurement`, `publishResult`, `publishError`).
+
+### Rate limiting
+
+`POST /api/analyses` is limited per client IP to `algologs.rate-limit.per-minute` (5) and `per-day` (50). The client IP comes from `X-Forwarded-For`, trusting `TRUSTED_PROXY_HOPS` proxies (Railway = 1).
+
+- **Storage:** `RateLimiter` keeps one Bucket4j token bucket per IP (both limits, greedy refill) in Redis under `algologs:ratelimit:<ip>`. It uses Bucket4j's Lettuce compare-and-swap `ProxyManager` (`bucket4j_jdk17-lettuce`). Limits survive restarts and are shared by every server instance on the same Redis.
+- **Connection:** `RateLimitBucketStore` opens its own connection from the Lettuce `RedisClient` Spring Boot builds from `spring.data.redis.*` (`REDIS_HOST` / `REDIS_PORT` / `REDIS_PASSWORD`). It connects on first use, so the app starts without Redis. Standalone Redis only.
+- **Expiry:** keys get a TTL (`basedOnTimeForRefillingBucketUpToMax`): an idle key expires about 10 s after its bucket would be full again (at most about a day). Changed limits therefore apply to an IP once its key expires.
+- **Over the limit:** HTTP 429 `RATE_LIMITED` with `Retry-After` (seconds until a token is available).
+- **Redis unavailable (fail open):** if the check fails (no connection, or no reply within 2 s), the request is allowed and a `WARN` is logged (`Rate limit check skipped ...`). Submissions need Redis for the job queue anyway, so they fail there with a 5xx instead of a misleading 429.
 
 ### Queue
 
