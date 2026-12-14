@@ -50,7 +50,9 @@ function reducer(state, action) {
       };
     }
     case 'STATUS':
-      if (TERMINAL.has(state.status)) {
+      // Terminal states are only applied from RESULT / ERROR / snapshots, which carry the data the
+      // page needs; a bare terminal STATUS must not end the job without it.
+      if (TERMINAL.has(state.status) || TERMINAL.has(action.status)) {
         return state;
       }
       return { ...state, status: action.status };
@@ -115,6 +117,9 @@ export default function useAnalysis(jobId) {
         switch (event.type) {
           case 'STATUS':
             dispatch({ type: 'STATUS', status: payload.status });
+            if (TERMINAL.has(payload.status)) {
+              fetchSnapshot();
+            }
             break;
           case 'MEASUREMENT':
             dispatch({ type: 'MEASUREMENT', point: payload });

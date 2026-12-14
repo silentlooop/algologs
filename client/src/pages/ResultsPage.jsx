@@ -137,7 +137,7 @@ export default function ResultsPage() {
         ) : null}
       </div>
     );
-  } else if (status === 'DONE') {
+  } else if (status === 'DONE' && analysis) {
     const llm = analysis.llmAvailable;
     const showOptimization = llm && analysis.speedup && analysis.speedup.factor !== null && analysis.speedup.factor !== undefined;
     content = (
