@@ -25,7 +25,8 @@ export default function App() {
       <Route element={<Layout />}>
         <Route index element={<LandingPage />} />
         <Route path="analyze" element={<AnalyzePage />} />
-        <Route path="results" element={<ResultsPage />} />
+        <Route path="results/:jobId" element={<ResultsPage />} />
+        <Route path="results" element={<Navigate to="/" replace />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
     </Routes>

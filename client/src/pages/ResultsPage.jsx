@@ -1,185 +1,186 @@
-import { useMemo } from 'react';
-import { Link } from 'react-router-dom';
-import { Bar, BarChart, CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { IconBulb } from '@tabler/icons-react';
-import { defaultAnalysisResults, useAlgorithm } from '../context/AlgorithmContext';
+import { useEffect, useMemo, useState } from 'react';
+import { useParams } from 'react-router-dom';
+import { IconArrowLeft } from '@tabler/icons-react';
+import Button from '../components/Button';
+import Card from '../components/Card';
+import Chip from '../components/Chip';
+import SectionHeader from '../components/SectionHeader';
+import Eyebrow from '../components/Eyebrow';
+import ErrorState from '../components/results/ErrorState';
+import HeaderCard from '../components/results/HeaderCard';
+import MemoryGrowthChart from '../components/results/MemoryGrowthChart';
+import OptimizationCard from '../components/results/OptimizationCard';
+import ProgressStepper, { STEPS } from '../components/results/ProgressStepper';
+import ReportTable from '../components/results/ReportTable';
+import TimeGrowthChart from '../components/results/TimeGrowthChart';
+import { SpaceComplexityCard, TimeComplexityCard } from '../components/results/ComplexityCards';
+import useAnalysis from '../hooks/useAnalysis';
 
-function ChartTooltip({ active, payload, label }) {
-  if (!active || !payload?.length) {
-    return null;
+const SHAPE_STEP = { SORTED: 2, RANDOM: 3, REVERSED: 4 };
+const CLASSIFYING_STEP = STEPS.indexOf('Classifying');
+const IDLE_BEFORE_CLASSIFYING_MS = 2500;
+
+function useNow(enabled, intervalMs = 500) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!enabled) return undefined;
+    const timer = setInterval(() => setNow(Date.now()), intervalMs);
+    return () => clearInterval(timer);
+  }, [enabled, intervalMs]);
+  return now;
+}
+
+/**
+ * The backend reports QUEUED / RUNNING plus individual measurements, so the finer stages are
+ * inferred: no measurement yet → compiling; latest measurement's shape → measuring that shape;
+ * last shape finished and the stream has gone quiet → classifying.
+ */
+function activeStep({ status, points, lastShape, lastMeasurementAt }, now) {
+  if (status === 'DONE') return STEPS.length - 1;
+  if (!status || status === 'QUEUED') return 0;
+  if (points.length === 0) return 1;
+  const shape = lastShape ?? points[points.length - 1].shape;
+  const hasOrderedShapes = points.some((p) => p.shape !== 'RANDOM');
+  const finalShape = hasOrderedShapes ? 'REVERSED' : 'RANDOM';
+  if (shape === finalShape && lastMeasurementAt && now - lastMeasurementAt > IDLE_BEFORE_CLASSIFYING_MS) {
+    return CLASSIFYING_STEP;
   }
+  return SHAPE_STEP[shape] ?? 2;
+}
 
+function Background() {
   return (
-    <div className="rounded border border-stone-200 bg-white px-3 py-2 text-xs text-stone-700 shadow-sm tracking-tight">
-      <div className="font-semibold">n = {label}</div>
-      {payload.map((entry) => (
-        <div key={entry.dataKey} className="mt-1" style={{ color: entry.color }}>
-          {entry.name}: {entry.value}
+    <div
+      className="pointer-events-none fixed inset-0 z-0"
+      style={{
+        backgroundImage: "url('/bg-results.png')",
+        backgroundSize: 'cover',
+        backgroundPosition: 'center',
+        backgroundRepeat: 'no-repeat',
+        opacity: 0.1,
+      }}
+    />
+  );
+}
+
+function LiveCard({ step, connected, pointCount }) {
+  return (
+    <Card className="animate-fade-in">
+      <div className="mb-5 flex flex-col gap-3 border-b border-cream-border pb-4 sm:flex-row sm:items-start sm:justify-between">
+        <div>
+          <Eyebrow>Analyzing</Eyebrow>
+          <h1 className="mt-2 font-sans text-3xl font-medium leading-[0.95] tracking-tighter text-ink sm:text-4xl">
+            measuring your <em>solve</em> method
+          </h1>
+          <p className="mt-3 text-[0.85rem] tracking-tight text-ink-secondary">
+            {STEPS[step]}…{' '}
+            {pointCount ? (
+              <span className="text-ink-muted">
+                <span className="font-geist-pixel-square">{pointCount}</span> measurements so far
+              </span>
+            ) : null}
+          </p>
         </div>
-      ))}
-    </div>
+        <Chip tone={connected ? 'olive' : 'neutral'}>
+          <span className={`h-1.5 w-1.5 rounded-full ${connected ? 'bg-olive' : 'bg-ink-muted'}`} aria-hidden="true" />
+          {connected ? 'Live' : 'Polling'}
+        </Chip>
+      </div>
+      <ProgressStepper activeIndex={step} />
+    </Card>
+  );
+}
+
+function LoadingCard() {
+  return (
+    <Card className="flex items-center gap-3 animate-fade-in">
+      <span className="spinner inline-block h-5 w-5" aria-hidden="true" />
+      <span className="text-[0.9rem] tracking-tight text-ink-secondary">Loading analysis…</span>
+    </Card>
   );
 }
 
 export default function ResultsPage() {
-  const { analysisResults } = useAlgorithm();
-  const results = analysisResults || defaultAnalysisResults;
+  const { jobId } = useParams();
+  const state = useAnalysis(jobId);
+  const { analysis, status, loadError, connected } = state;
+  const points = useMemo(() => Object.values(state.points), [state.points]);
+  const running = status === 'QUEUED' || status === 'RUNNING';
+  const now = useNow(running);
+  const step = activeStep({ ...state, points }, now);
 
-  const chartData = useMemo(() => results.graphData || defaultAnalysisResults.graphData, [results]);
-  const spaceData = useMemo(() => results.spaceData || defaultAnalysisResults.spaceData, [results]);
+  let content;
+  if (!analysis && loadError) {
+    content =
+      loadError.status === 404 ? (
+        <ErrorState
+          title="Analysis not found"
+          body={`There is no analysis with id ${jobId}. It may have expired, or the link is wrong.`}
+        />
+      ) : (
+        <ErrorState title="Could not load this analysis" body={loadError.message}>
+          <div className="mt-4">
+            <Button variant="secondary" size="sm" onClick={() => window.location.reload()}>
+              Try again
+            </Button>
+          </div>
+        </ErrorState>
+      );
+  } else if (!analysis && !status) {
+    content = <LoadingCard />;
+  } else if (status === 'FAILED') {
+    content = (
+      <div className="space-y-5">
+        <ErrorState errorCode={analysis?.errorCode} errorMessage={analysis?.errorMessage} />
+        {points.length ? (
+          <TimeGrowthChart points={points} subtitle="Measurements recorded before the analysis stopped." />
+        ) : null}
+      </div>
+    );
+  } else if (status === 'DONE' && analysis) {
+    const llm = analysis.llmAvailable;
+    const showOptimization = llm && analysis.speedup && analysis.speedup.factor !== null && analysis.speedup.factor !== undefined;
+    content = (
+      <div className="space-y-5">
+        <HeaderCard analysis={analysis} showHint={!showOptimization} />
+        <div className="grid gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+          <TimeComplexityCard analysis={analysis} />
+          <SpaceComplexityCard analysis={analysis} />
+        </div>
+        <TimeGrowthChart points={points} optimizedWorst={llm ? analysis.optimized?.worst : null} />
+        <div className={`grid gap-5 ${showOptimization ? 'lg:grid-cols-2' : ''}`}>
+          <MemoryGrowthChart points={points} />
+          {showOptimization ? <OptimizationCard analysis={analysis} /> : null}
+        </div>
+        <ReportTable analysis={analysis} />
+      </div>
+    );
+  } else {
+    content = (
+      <div className="space-y-5">
+        <LiveCard step={step} connected={connected} pointCount={points.length} />
+        <TimeGrowthChart points={points} live />
+        <MemoryGrowthChart points={points} live />
+      </div>
+    );
+  }
 
   return (
     <>
-      <div
-        className="pointer-events-none fixed inset-0 z-0"
-        style={{
-          backgroundImage: "url('/bg-results.png')",
-          backgroundSize: 'cover',
-          backgroundPosition: 'center',
-          backgroundRepeat: 'no-repeat',
-          opacity: 0.1,
-        }}
-      />
-      <section className="relative mx-auto max-w-[1100px] px-4 py-10 sm:px-6 lg:px-8">
-        <div className="relative z-10 flex items-start gap-6">
-          <div className="-mt-1">
-            <Link to="/analyze" className="text-sm font-semibold text-stone-500 tracking-tight transition-colors duration-150 hover:text-stone-800">
-              ← Back to analyzer
-            </Link>
-          </div>
-          <div className="flex-1 grid gap-5 sm:grid-cols-2 lg:grid-cols-[380px_minmax(0,1fr)] items-center">
-        <div className="space-y-5">
-          <div className="rounded-xl border border-stone-200 bg-white/80 p-6 shadow-[0_2px_12px_rgba(0,0,0,0.04)] backdrop-blur-[4px]">
-            <p className="text-[0.7rem] uppercase tracking-widest text-stone-400">Algorithm</p>
-            <h2 className="mt-2 text-2xl font-bold text-stone-900 tracking-tight">{results.algorithmName}</h2>
-            <span className="mt-3 inline-flex rounded-full bg-stone-100 px-3 py-1 text-[0.7rem] font-semibold text-stone-600 tracking-tight">
-              {results.algorithmType}
-            </span>
-          </div>
-
-          <div className="rounded-xl border border-stone-200 bg-white/80 p-6 shadow-[0_2px_12px_rgba(0,0,0,0.04)] backdrop-blur-[4px]">
-            <p className="text-[0.7rem] uppercase tracking-widest text-stone-400">Time Complexity</p>
-            <div className="mt-4 space-y-3">
-              {[
-                ['Worst', results.timeComplexity.worst, 'text-red-500'],
-                ['Average', results.timeComplexity.average, 'text-red-500'],
-                ['Best', results.timeComplexity.best, 'text-emerald-600'],
-              ].map(([label, value, tone]) => (
-                <div key={label} className="flex items-center justify-between">
-                  <span className="text-sm text-stone-500">{label}</span>
-                  <span className={`font-semibold text-xl ${tone}`}>{value}</span>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          <div className="rounded-xl border border-stone-200 bg-white/80 p-6 shadow-[0_2px_12px_rgba(0,0,0,0.04)] backdrop-blur-[4px]">
-            <p className="text-[0.7rem] uppercase tracking-widest text-stone-400">Space Complexity</p>
-            <div className="mt-4 space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-sm text-stone-500">Overall</span>
-                <span className="font-semibold text-xl text-emerald-600">{results.spaceComplexity.overall}</span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-sm text-stone-500">Nested Loops</span>
-                <span className="text-sm font-semibold text-stone-700">{results.spaceComplexity.nestedLoops}</span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-sm text-stone-500">Recursive</span>
-                <span className="text-sm font-semibold text-stone-700">{results.spaceComplexity.recursive ? 'Yes' : 'No'}</span>
-              </div>
-            </div>
-          </div>
-
-          <div className="rounded-xl border border-stone-200 bg-white/80 p-6 shadow-[0_2px_12px_rgba(0,0,0,0.04)] backdrop-blur-[4px]">
-            <p className="text-[0.7rem] uppercase tracking-widest text-stone-400">Optimization Suggestions</p>
-            <div className="mt-4 space-y-4">
-              {results.suggestions.map((suggestion) => (
-                <div key={suggestion.text} className="flex gap-3 border-t border-stone-100 pt-4 first:border-t-0 first:pt-0">
-                  <IconBulb size={16} stroke={1.8} className="mt-0.5 text-amber-500" />
-                  <div className="text-sm leading-6 text-stone-600 tracking-tight">
-                    <p className="text-stone-800">{suggestion.text}</p>
-                    <p className="mt-1">
-                      Expected Speedup: <span className="font-semibold text-emerald-600">{suggestion.speedup}</span>
-                    </p>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-
-        <div className="space-y-5">
-          <div className="rounded-xl border border-stone-200 bg-white/80 p-6 shadow-[0_2px_12px_rgba(0,0,0,0.04)] backdrop-blur-[4px]">
-            <p className="text-[0.7rem] uppercase tracking-widest text-stone-400">Growth Curve Comparison</p>
-            <div className="mt-4 h-[200px]">
-              <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={chartData} margin={{ top: 10, right: 20, left: 0, bottom: 0 }}>
-                  <CartesianGrid stroke="#e7e5e4" strokeDasharray="3 3" />
-                  <XAxis dataKey="n" tick={{ fill: '#78716c', fontSize: 11 }} axisLine={{ stroke: '#d6d3d1' }} tickLine={{ stroke: '#d6d3d1' }} label={{ value: 'n', position: 'insideBottom', offset: -1, fill: '#78716c' }} />
-                  <YAxis tick={{ fill: '#78716c', fontSize: 11 }} axisLine={{ stroke: '#d6d3d1' }} tickLine={{ stroke: '#d6d3d1' }} label={{ value: '', angle: -90, position: 'insideLeft', fill: '#78716c', offset: 15 }} />
-                  <Tooltip content={<ChartTooltip />} />
-                  <Line type="monotone" dataKey="current" name="Current: O(n²)" stroke="#ef4444" strokeWidth={2} dot={false} />
-                  <Line type="monotone" dataKey="optimized" name="Optimized: O(n log n)" stroke="#10b981" strokeWidth={2} strokeDasharray="5 5" dot={false} />
-                  <Legend wrapperStyle={{ fontSize: '11px' }} />
-                </LineChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
-
-          <div className="rounded-xl border border-stone-200 bg-white/80 p-6 shadow-[0_2px_12px_rgba(0,0,0,0.04)] backdrop-blur-[4px]">
-            <p className="text-[0.7rem] uppercase tracking-widest text-stone-400">Space Usage by Category</p>
-            <div className="mt-4 h-[200px]">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={spaceData} margin={{ top: 10, right: 20, left: 0, bottom: 0 }}>
-                  <CartesianGrid stroke="#e7e5e4" strokeDasharray="3 3" />
-                  <XAxis dataKey="name" tick={{ fill: '#78716c', fontSize: 11 }} axisLine={{ stroke: '#d6d3d1' }} tickLine={{ stroke: '#d6d3d1' }} />
-                  <YAxis tick={{ fill: '#78716c', fontSize: 11 }} axisLine={{ stroke: '#d6d3d1' }} tickLine={{ stroke: '#d6d3d1' }} />
-                  <Tooltip content={<ChartTooltip />} />
-                  <Bar dataKey="value" fill="#10b981" opacity={0.7} radius={[4, 4, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
-
-          <div className="rounded-xl border border-stone-200 bg-white/80 p-6 shadow-[0_2px_12px_rgba(0,0,0,0.04)] backdrop-blur-[4px]">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <p className="text-[0.7rem] uppercase tracking-widest text-stone-400">Complexity Report</p>
-              <button className="inline-flex items-center justify-center rounded-lg bg-stone-900 px-4 py-2 text-xs font-semibold text-white tracking-tight transition-colors duration-150 hover:bg-stone-700">
-                Export Report ↓
-              </button>
-            </div>
-
-            <div className="mt-6 overflow-hidden rounded-lg border border-stone-200">
-              <table className="w-full border-collapse text-left text-sm tracking-tight">
-                <thead>
-                  <tr className="bg-stone-50">
-                    <th className="py-3.5 pl-5 pr-4 font-semibold text-stone-500">Metric</th>
-                    <th className="py-3.5 pr-4 font-semibold text-stone-500">Current</th>
-                    <th className="py-3.5 pr-4 font-semibold text-stone-500">Optimized</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {[
-                    ['Time (Worst)', results.timeComplexity.worst, 'O(n log n)'],
-                    ['Time (Avg)', results.timeComplexity.average, 'O(n log n)'],
-                    ['Time (Best)', results.timeComplexity.best, 'O(n log n)'],
-                    ['Space', results.spaceComplexity.overall, 'O(log n)'],
-                  ].map(([metric, current, optimized], i) => (
-                    <tr key={metric} className={`border-t border-stone-100 ${i === 0 ? '' : ''}`}>
-                      <td className="py-3.5 pl-5 pr-4 text-stone-500">{metric}</td>
-                      <td className="py-3.5 pr-4 font-semibold text-stone-800">{current}</td>
-                      <td className="py-3.5 pr-4 font-semibold text-emerald-600">{optimized}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-    </section>
+      <Background />
+      <section className="relative z-10 mx-auto max-w-[1100px] px-4 py-10 sm:px-6 lg:px-8">
+        <SectionHeader
+          className="mb-8"
+          eyebrow={`Analysis #${jobId}`}
+          title="complexity report"
+          actions={
+            <Button variant="secondary" to="/#analyze">
+              <IconArrowLeft size={16} stroke={1.8} /> Back to editor
+            </Button>
+          }
+        />
+        {content}
+      </section>
     </>
   );
 }

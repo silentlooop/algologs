@@ -1,13 +1,18 @@
-import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import Editor from '@monaco-editor/react';
-import { IconArrowRight, IconPlayerPlay } from '@tabler/icons-react';
-import { analyzeCode } from '../api/analyzeCode';
+import { IconAlertTriangle, IconArrowRight, IconPlayerPlay } from '@tabler/icons-react';
+import { createAnalysis, toAlgorithmTypeHint } from '../api/analyses';
+import Button from '../components/Button';
+import Card from '../components/Card';
+import CardHeader from '../components/CardHeader';
+import Eyebrow from '../components/Eyebrow';
 import LoadingSpinner from '../components/LoadingSpinner';
+import SectionHeader from '../components/SectionHeader';
 import { useAlgorithm } from '../context/AlgorithmContext';
 
 const exampleCode = `public class BubbleSort {
-    public static void bubbleSort(int[] arr) {
+    public static void solve(int[] arr) {
         int n = arr.length;
         for (int i = 0; i < n - 1; i++) {
             for (int j = 0; j < n - i - 1; j++) {
@@ -25,10 +30,19 @@ const algorithmOptions = ['Auto-detect', 'Sorting', 'Searching', 'Graph', 'Dynam
 
 export default function LandingPage() {
     const navigate = useNavigate();
-    const { submittedCode, setSubmittedCode, algorithmType, setAlgorithmType, setAnalysisResults } = useAlgorithm();
+    const { hash } = useLocation();
+    const { submittedCode, setSubmittedCode, algorithmType, setAlgorithmType } = useAlgorithm();
     const [code, setCode] = useState(submittedCode || exampleCode);
     const [selectedType, setSelectedType] = useState(algorithmType || 'Auto-detect');
     const [isLoading, setIsLoading] = useState(false);
+    const [submitError, setSubmitError] = useState(null);
+
+    // In-app navigation to "/#analyze" (e.g. "Back to editor") does not scroll by itself.
+    useEffect(() => {
+        if (hash === '#analyze') {
+            document.getElementById('analyze')?.scrollIntoView();
+        }
+    }, [hash]);
 
     const handleAnalyze = async () => {
         if (isLoading) {
@@ -37,14 +51,18 @@ export default function LandingPage() {
 
         const normalizedCode = code.trim() || exampleCode;
         setIsLoading(true);
+        setSubmitError(null);
+        setSubmittedCode(normalizedCode);
+        setAlgorithmType(selectedType);
 
         try {
-            const result = await analyzeCode(normalizedCode, selectedType);
-            setSubmittedCode(normalizedCode);
-            setAlgorithmType(selectedType);
-            setAnalysisResults(result);
-            navigate('/results');
-        } finally {
+            const { jobId } = await createAnalysis({
+                code: normalizedCode,
+                algorithmTypeHint: toAlgorithmTypeHint(selectedType),
+            });
+            navigate(`/results/${jobId}`);
+        } catch (error) {
+            setSubmitError(error.message || 'Could not start the analysis. Please try again.');
             setIsLoading(false);
         }
     };
@@ -61,7 +79,7 @@ export default function LandingPage() {
                 style={{ backgroundImage: "url('/bg.png')", backgroundSize: 'cover', backgroundPosition: 'center', backgroundRepeat: 'no-repeat' }}
                 className="relative flex min-h-screen w-full items-center justify-center overflow-hidden px-6">
                 <div className="mx-auto flex max-w-3xl -mt-20 flex-col items-center text-center">
-                    <p className="text-[0.8rem] uppercase tracking-tight text-ink-muted">FOR DSA LEARNERS & ENGINEERS</p>
+                    <Eyebrow>FOR DSA LEARNERS & ENGINEERS</Eyebrow>
                     <h1 className="mt-3 font-sans text-4xl font-medium leading-[0.95] tracking-tighter text-ink sm:text-6xl lg:text-6xl">
                         understand your code, <em>deeply</em>.
                     </h1>
@@ -70,12 +88,9 @@ export default function LandingPage() {
                         optimization suggestions instantly.
                     </p>
                     <div className="mt-6 flex flex-wrap justify-center gap-3">
-                        <a
-                            href="#analyze"
-                            className="inline-flex items-center justify-center rounded-sm border border-black bg-black px-6 py-3 text-base font-semibold text-white tracking-tight transition-colors duration-150 hover:bg-transparent hover:text-black"
-                        >
-                            Analyze your code <IconArrowRight size={16} stroke={1.8} className="ml-2" />
-                        </a>
+                        <Button href="#analyze" size="lg">
+                            Analyze your code <IconArrowRight size={16} stroke={1.8} />
+                        </Button>
 
                     </div>
                 </div>
@@ -83,49 +98,37 @@ export default function LandingPage() {
             </section>
 
             <section id="analyze" className="mx-auto max-w-5xl px-6 py-20 sm:px-8">
-                <div className="mb-8 flex flex-col gap-4 border-b border-cream-border pb-6 sm:flex-row sm:items-end sm:justify-between">
-                    <div>
-                        <p className="text-[0.8rem] uppercase tracking-tight text-ink-muted">Sandbox</p>
-                        <h2 className="mt-2 font-sans text-2xl font-bold tracking-tighter text-ink sm:text-3xl">
-                            analyze your Java algorithm
-                        </h2>
-                    </div>
-                    <button
-                        type="button"
-                        onClick={handleAnalyze}
-                        disabled={isLoading}
-                        className="hidden shrink-0 items-center gap-2 rounded-sm border border-black bg-black px-5 py-3 text-sm font-semibold tracking-tight text-white transition-colors duration-150 hover:bg-transparent hover:text-black disabled:cursor-not-allowed disabled:opacity-80 sm:inline-flex"
-                    >
-                        {isLoading ? (
-                            <>
-                                <LoadingSpinner />
-                                <span>analyzing...</span>
-                            </>
-                        ) : (
-                            <>
-                                <IconPlayerPlay size={16} stroke={1.8} />
-                                <span>Analyze Algorithm</span>
-                            </>
-                        )}
-                    </button>
-                </div>
+                <SectionHeader
+                    className="mb-8"
+                    eyebrow="Sandbox"
+                    title="analyze your Java algorithm"
+                    actions={
+                        <Button onClick={handleAnalyze} disabled={isLoading} className="hidden sm:inline-flex">
+                            {isLoading ? (
+                                <>
+                                    <LoadingSpinner />
+                                    <span>analyzing...</span>
+                                </>
+                            ) : (
+                                <>
+                                    <IconPlayerPlay size={16} stroke={1.8} />
+                                    <span>Analyze Algorithm</span>
+                                </>
+                            )}
+                        </Button>
+                    }
+                />
 
-                <div className="rounded-lg border border-cream-border bg-white/50 p-5 backdrop-blur-[2px] sm:p-6">
-                    <div className="mb-4 flex items-start justify-between gap-4 border-b border-cream-border pb-4">
-                        <div>
-                            <div className="text-[0.82rem] font-medium tracking-tight text-ink-secondary">Java Code</div>
-                            <div className="mt-1 text-[0.75rem] tracking-tight text-ink-muted">
-                                Paste, edit, and run the analyzer from here.
-                            </div>
-                        </div>
-                        <button
-                            type="button"
-                            onClick={handleExample}
-                            className="shrink-0 text-[0.85rem] font-semibold tracking-tight text-[#4f5d4a] transition-colors duration-150 hover:text-ink"
-                        >
-                            Load example
-                        </button>
-                    </div>
+                <Card>
+                    <CardHeader
+                        title="Java Code"
+                        subtitle="Paste, edit, and run the analyzer from here."
+                        actions={
+                            <Button variant="link" onClick={handleExample}>
+                                Load example
+                            </Button>
+                        }
+                    />
 
                     <div className="overflow-hidden rounded-md border border-cream-border bg-code-bg">
                         <Editor
@@ -146,6 +149,9 @@ export default function LandingPage() {
                             }}
                         />
                     </div>
+                    <p className="mt-2 text-[0.75rem] tracking-tight text-ink-muted">
+                        Your class must have one method named <code className="font-geist-pixel-square text-ink-secondary">solve</code>. Helpers can have any name.
+                    </p>
 
                     <div className="mt-5 flex flex-col gap-4 sm:flex-row sm:items-end">
                         <label className="block flex-1">
@@ -165,12 +171,7 @@ export default function LandingPage() {
                             </select>
                         </label>
 
-                        <button
-                            type="button"
-                            onClick={handleAnalyze}
-                            disabled={isLoading}
-                            className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-sm border border-black bg-black px-6 text-[0.9rem] font-semibold tracking-tight text-white transition-colors duration-150 hover:bg-transparent hover:text-black disabled:cursor-not-allowed disabled:opacity-80 sm:w-auto"
-                        >
+                        <Button size="field" onClick={handleAnalyze} disabled={isLoading} className="w-full sm:w-auto">
                             {isLoading ? (
                                 <>
                                     <LoadingSpinner />
@@ -179,9 +180,19 @@ export default function LandingPage() {
                             ) : (
                                 'Analyze Algorithm →'
                             )}
-                        </button>
+                        </Button>
                     </div>
-                </div>
+
+                    {submitError ? (
+                        <div
+                            role="alert"
+                            className="mt-4 flex items-start gap-2 rounded-sm border border-danger/40 bg-danger/5 px-3 py-2.5 text-[0.85rem] tracking-tight text-danger"
+                        >
+                            <IconAlertTriangle size={16} stroke={1.8} className="mt-0.5 shrink-0" />
+                            <span>{submitError}</span>
+                        </div>
+                    ) : null}
+                </Card>
             </section>
         </div>
     );

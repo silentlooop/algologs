@@ -1,44 +1,34 @@
-import { createContext, useContext, useMemo, useState } from 'react';
+import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 
 const AlgorithmContext = createContext(null);
+const STORAGE_KEY = 'algologs-editor';
 
-const defaultAnalysisResults = {
-  algorithmName: 'Bubble Sort',
-  algorithmType: 'Sorting',
-  timeComplexity: { worst: 'O(n²)', average: 'O(n²)', best: 'O(n)' },
-  spaceComplexity: { overall: 'O(1)', nestedLoops: 2, recursive: false },
-  suggestions: [{ text: 'Replace Bubble Sort with Merge Sort.', speedup: '14x' }],
-  graphData: [
-    { n: 0, current: 0, optimized: 0 },
-    { n: 10, current: 100, optimized: 33 },
-    { n: 20, current: 400, optimized: 86 },
-    { n: 40, current: 1600, optimized: 212 },
-    { n: 60, current: 3600, optimized: 354 },
-    { n: 80, current: 6400, optimized: 507 },
-    { n: 100, current: 10000, optimized: 664 },
-  ],
-  spaceData: [
-    { name: 'Stack', value: 10 },
-    { name: 'Heap', value: 22 },
-    { name: 'Auxiliary', value: 6 },
-  ],
-};
+function loadStored() {
+  try {
+    return JSON.parse(sessionStorage.getItem(STORAGE_KEY)) || {};
+  } catch {
+    return {};
+  }
+}
 
+// Holds the code and algorithm type the user last submitted so "Back to editor" can restore them.
+// Mirrored to sessionStorage so it survives a refresh of the results page.
 export function AlgorithmProvider({ children }) {
-  const [submittedCode, setSubmittedCode] = useState('');
-  const [algorithmType, setAlgorithmType] = useState('Auto-detect');
-  const [analysisResults, setAnalysisResults] = useState(defaultAnalysisResults);
+  const [stored] = useState(loadStored);
+  const [submittedCode, setSubmittedCode] = useState(stored.submittedCode || '');
+  const [algorithmType, setAlgorithmType] = useState(stored.algorithmType || 'Auto-detect');
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(STORAGE_KEY, JSON.stringify({ submittedCode, algorithmType }));
+    } catch {
+      // Storage unavailable (private mode); context alone still works.
+    }
+  }, [submittedCode, algorithmType]);
 
   const value = useMemo(
-    () => ({
-      submittedCode,
-      setSubmittedCode,
-      algorithmType,
-      setAlgorithmType,
-      analysisResults,
-      setAnalysisResults,
-    }),
-    [submittedCode, algorithmType, analysisResults],
+    () => ({ submittedCode, setSubmittedCode, algorithmType, setAlgorithmType }),
+    [submittedCode, algorithmType],
   );
 
   return <AlgorithmContext.Provider value={value}>{children}</AlgorithmContext.Provider>;
@@ -53,5 +43,3 @@ export function useAlgorithm() {
 
   return context;
 }
-
-export { defaultAnalysisResults };
