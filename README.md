@@ -146,13 +146,13 @@ CI (`.github/workflows/ci.yml`) runs the server tests, the client build, and an 
 
 ## Examples and observed results
 
-The four reference examples live in [`scripts/examples/`](scripts/examples). The numbers below come from the CI **End-to-end** job (GitHub-hosted `ubuntu-latest` runner, `docker compose up --build`, **no Gemini key**, so `llmAvailable: false` throughout). Three full runs were made on 2026-12-14; timings differ slightly between runs, classifications are noted where they changed.
+The four reference examples live in [`scripts/examples/`](scripts/examples). The numbers below come from the CI **End-to-end** job (GitHub-hosted `ubuntu-latest` runner, `docker compose up --build`, **no Gemini key**, so `llmAvailable: false` throughout). Four full runs were made on 2026-12-14; timings differ slightly between runs, classifications are noted where they changed. Curves quoted below are from one representative run.
 
 | Example | Best | Average | Worst | Space | Confidence | Result |
 | --- | --- | --- | --- | --- | --- | --- |
-| [Bubble sort](scripts/examples/BubbleSort.java) (no early-exit flag) | O(n²) | O(n²) | O(n²) | O(1) | 61–62 % | as expected, all 3 runs |
-| [Merge sort](scripts/examples/MergeSort.java) (new arrays per merge) | O(n) in 2 runs, O(n log n) in 1 | O(n log n) | O(n log n) | O(n) | 21–32 % | time as expected except best (see below); space O(n) in all runs |
-| [Binary search](scripts/examples/BinarySearch.java) (`solve(int[] sorted, int target)`) | O(log n) | O(log n) | O(log n) | O(1) | 27 % | as expected, all 3 runs |
+| [Bubble sort](scripts/examples/BubbleSort.java) (no early-exit flag) | O(n²) | O(n²) | O(n²) | O(1) | 61–79 % | as expected, all 4 runs |
+| [Merge sort](scripts/examples/MergeSort.java) (new arrays per merge) | O(n) in 2 runs, O(n log n) in 2 | O(n log n) | O(n log n) | O(n) | 21–32 % | time as expected except best (see below); space O(n) in all runs |
+| [Binary search](scripts/examples/BinarySearch.java) (`solve(int[] sorted, int target)`) | O(log n) | O(log n) | O(log n) | O(1) | 27–44 % | as expected, all 4 runs |
 | [Infinite loop](scripts/examples/InfiniteLoop.java) | — | — | — | — | — | `FAILED`, `errorCode: TIMEOUT` ("solve did not return within the time budget (shape SORTED)"), after ~28 s |
 
 With a Gemini key the bubble sort result additionally shows the LLM's expected best case: either O(n²) (rule 1 of the system prompt: no early-exit flag) or, if the model answers O(n), the mismatch line "Measured best case O(n²) differs from expected O(n)". `scripts/e2e.sh` accepts either.
@@ -161,7 +161,7 @@ With a Gemini key the bubble sort result additionally shows the LLM's expected b
 
 **Merge sort, best case.** On already-sorted input every merge takes its first loop's left branch, so the SORTED curve is nearly linear: 0.26 µs at n = 16 → 1.95 ms at n = 131,072, about 12–16 ns per element across the range (log₂ n grows from 4 to 17 over the same range, but the cost per level is tiny and branch-predicted). The classifier's two best fits for this curve, O(n) and O(n log n), are close, and the winner changed between runs. This is a measurement result and was not tuned away; average (RANDOM) and worst (REVERSED) were O(n log n) in every run.
 
-**Merge sort, space.** Memory is measured as **total allocated bytes per call** (spec), and this implementation allocates two new arrays in every merge. The RANDOM memory curve was identical in all three runs and classified **O(n)**:
+**Merge sort, space.** Memory is measured as **total allocated bytes per call** (spec), and this implementation allocates two new arrays in every merge. The RANDOM memory curve was identical in all four runs and classified **O(n)**:
 
 | n | allocated bytes | bytes / n |
 | --- | --- | --- |
