@@ -323,4 +323,35 @@ class CodeRunnerTest {
             return s.filter(p -> p.getFileName().toString().startsWith("algologs-job-")).collect(Collectors.toSet());
         }
     }
+
+    @Test
+    void rawStdoutFloodIsCutOffWithoutBufferingItInTheServer() {
+        // Simulates a CodeGuard bypass: user code writes endlessly to the raw stdout fd (no newline),
+        // past the harness's System.out redirect. The parent must stop reading at its line limit.
+        CodeGuard permissive = new CodeGuard() {
+            @Override
+            public Result check(String code) {
+                return new Result("Flood", null);
+            }
+        };
+        CodeRunner r = new CodeRunner(
+                TestProperties.fast(1024, Duration.ofMillis(50), Duration.ofSeconds(45)), permissive, mapper);
+        runners.add(r);
+        String code = """
+                public class Flood {
+                    public static void solve(int[] a) throws Exception {
+                        java.io.OutputStream out = new java.io.FileOutputStream(java.io.FileDescriptor.out);
+                        byte[] chunk = new byte[1 << 16];
+                        java.util.Arrays.fill(chunk, (byte) 'x');
+                        while (true) { out.write(chunk); }
+                    }
+                }
+                """;
+        long started = System.nanoTime();
+        RunResult result = r.run(1, code, new Recorder());
+
+        assertThat(result.errorCode()).isEqualTo(ErrorCode.INTERNAL_ERROR);
+        assertThat(result.errorMessage()).contains("unexpected output");
+        assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofSeconds(20));
+    }
 }

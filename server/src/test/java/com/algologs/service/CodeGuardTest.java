@@ -98,6 +98,9 @@ class CodeGuardTest {
         "Object u = sun.misc.Unsafe.class;",
         "Object i = jdk.internal.misc.VM.class;",
         "{ try { Class.forName(\"java.lang.Runtime\"); } catch (Exception e) {} }",
+        "Object w = new java.io.FileWriter(java.io.FileDescriptor.out);",
+        "Object r = new FileReader(\"x\");",
+        "Object f = new RandomAccessFile(\"x\", \"r\");",
     })
     void rejectsForbiddenApis(String member) {
         String code = "public class Evil {\n    " + member + "\n    public static void solve(int[] a) {}\n}\n";
@@ -145,5 +148,45 @@ class CodeGuardTest {
         assertThat(stripped).hasSameSizeAs(code);
         assertThat(stripped.chars().filter(ch -> ch == '\n').count()).isEqualTo(2);
         assertThat(stripped.replaceAll("\\s+", "")).isEqualTo("ab");
+    }
+
+    @Test
+    void unicodeEscapesCannotHideForbiddenApis() {
+        // \\u0054 is 'T': javac reads this as Thread
+        String code = "public class Sneaky {\n    Object t = new \\u0054hread(() -> {});\n"
+                + "    public static void solve(int[] a) {}\n}\n";
+        CodeGuard.Result result = guard.check(code);
+        assertThat(result.rejection().code()).isEqualTo(ErrorCode.FORBIDDEN_API);
+        assertThat(result.rejection().message()).contains("Thread").contains("line 2");
+
+        // An escaped quote cannot open a fake string literal to hide what follows.
+        String quote = "public class Q {\n    String s = \\u0022\\u0022; Object r = Runtime.getRuntime();\n}\n";
+        assertThat(guard.check(quote).rejection().code()).isEqualTo(ErrorCode.FORBIDDEN_API);
+
+        // Multiple u's are allowed by the JLS.
+        assertThat(guard.check("public class M { \\uuuu0053ystem.exit(0); }").rejection().code())
+                .isEqualTo(ErrorCode.FORBIDDEN_API);
+    }
+
+    @Test
+    void translateUnicodeEscapesFollowsTheJls() {
+        assertThat(CodeGuard.translateUnicodeEscapes("a\\u0041b")).isEqualTo("aAb");
+        assertThat(CodeGuard.translateUnicodeEscapes("a\\uu0041b")).isEqualTo("aAb");
+        // an even number of backslashes is an escaped backslash, not a unicode escape
+        assertThat(CodeGuard.translateUnicodeEscapes("a\\\\u0041b")).isEqualTo("a\\\\u0041b");
+        assertThat(CodeGuard.translateUnicodeEscapes("a\\\\\\u0041b")).isEqualTo("a\\\\Ab");
+        // malformed escapes are left alone
+        assertThat(CodeGuard.translateUnicodeEscapes("a\\u00zz")).isEqualTo("a\\u00zz");
+        assertThat(CodeGuard.translateUnicodeEscapes("\\u")).isEqualTo("\\u");
+        assertThat(CodeGuard.translateUnicodeEscapes("plain")).isEqualTo("plain");
+    }
+
+    @Test
+    void legitimateUnicodeEscapesInStringsAreFine() {
+        String code = "public class U {\n    static final String E = \"caf\\u00e9\";\n"
+                + "    public static void solve(String s) {}\n}\n";
+        CodeGuard.Result result = guard.check(code);
+        assertThat(result.ok()).isTrue();
+        assertThat(result.className()).isEqualTo("U");
     }
 }

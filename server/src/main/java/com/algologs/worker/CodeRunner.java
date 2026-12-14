@@ -6,10 +6,8 @@ import com.algologs.service.CodeGuard;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PreDestroy;
-import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.InputStreamReader;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -58,6 +56,10 @@ public class CodeRunner {
     private static final Logger log = LoggerFactory.getLogger(CodeRunner.class);
 
     private static final int MAX_COMPILER_OUTPUT = 10_000;
+    /** Harness lines are a few hundred bytes; anything longer is not from the harness. */
+    static final int MAX_STDOUT_LINE_BYTES = 64 * 1024;
+    /** A full run emits a few KB; this caps what untrusted output can make the server read. */
+    static final long MAX_STDOUT_BYTES = 4L * 1024 * 1024;
     private static final Duration EXIT_GRACE = Duration.ofSeconds(5);
     private static final String HARNESS_DIR = "com/algologs/harness/";
 
@@ -301,8 +303,9 @@ public class CodeRunner {
         List<MeasurementLine> measurements = new ArrayList<>();
         List<ShapeDone> shapesDone = new ArrayList<>();
         JsonNode terminal = null;
-        try (BufferedReader out = new BufferedReader(
-                new InputStreamReader(child.getInputStream(), StandardCharsets.UTF_8))) {
+        String outputLimit = null;
+        try (InputStream stdout = child.getInputStream()) {
+            BoundedLineReader out = new BoundedLineReader(stdout, MAX_STDOUT_LINE_BYTES, MAX_STDOUT_BYTES);
             String line;
             while (terminal == null && (line = out.readLine()) != null) {
                 JsonNode node = parse(line);
@@ -340,6 +343,9 @@ public class CodeRunner {
             if (!child.waitFor(EXIT_GRACE.toMillis(), TimeUnit.MILLISECONDS)) {
                 killTree(child);
             }
+        } catch (BoundedLineReader.LimitExceededException e) {
+            killTree(child);
+            outputLimit = e.getMessage();
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RunAbortedException();
@@ -350,6 +356,12 @@ public class CodeRunner {
         }
         checkAborted(gen);
 
+        if (outputLimit != null) {
+            log.warn("Killed child JVM for {}: {}", className, outputLimit);
+            return new RunResult(className, start, measurements, shapesDone, ErrorCode.INTERNAL_ERROR,
+                    "The measurement process produced unexpected output and was stopped. "
+                            + "Do not write to standard output directly.");
+        }
         if (terminal != null && "ERROR".equals(terminal.path("type").asText())) {
             ErrorCode code = ErrorCode.fromHarness(terminal.path("errorCode").asText(null));
             String message = terminal.path("message").asText("");
