@@ -58,6 +58,7 @@ algologs:
     key: algologs:queue
     max-length: 200                # then HTTP 503
   worker:
+    enabled: ${WORKER_ENABLED:true} # false: API only, no job processing (tests)
     concurrency: 1
   stuck-job-recovery:
     interval: 2m
