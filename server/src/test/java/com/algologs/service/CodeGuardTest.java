@@ -168,6 +168,19 @@ class CodeGuardTest {
                 .isEqualTo(ErrorCode.FORBIDDEN_API);
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "Object pb = new \\u0050rocessBuilder(\"ls\");",
+        "Object s = new java.\\u006eet.Socket();",
+        "Object o = new \\u0046ileOutputStream(\"x\");",
+    })
+    void escapedForbiddenApisFromReviewAreRejected(String member) {
+        String code = "public class Evil {\n    " + member + "\n    public static void solve(int[] a) {}\n}\n";
+        CodeGuard.Result result = guard.check(code);
+        assertThat(result.ok()).as(member).isFalse();
+        assertThat(result.rejection().code()).isEqualTo(ErrorCode.FORBIDDEN_API);
+    }
+
     @Test
     void translateUnicodeEscapesFollowsTheJls() {
         assertThat(CodeGuard.translateUnicodeEscapes("a\\u0041b")).isEqualTo("aAb");
