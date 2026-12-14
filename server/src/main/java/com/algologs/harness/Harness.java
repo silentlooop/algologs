@@ -90,6 +90,13 @@ public final class Harness {
 
     private volatile int exitCode = EXIT_OK;
 
+    /**
+     * True once the watchdog gave up on a stuck worker. That worker may still be running user code,
+     * so the null System.out/System.err must stay installed: restoring the real streams would let it
+     * print after the DONE line.
+     */
+    volatile boolean abandoned;
+
     private Class<?> userClass;
     private Method solve;
     private Constructor<?> ctor;
@@ -151,8 +158,10 @@ public final class Harness {
         try {
             return h.measure();
         } finally {
-            System.setOut(prevOut);
-            System.setErr(prevErr);
+            if (!h.abandoned) {
+                System.setOut(prevOut);
+                System.setErr(prevErr);
+            }
         }
     }
 
@@ -335,6 +344,7 @@ public final class Harness {
         out.print("{\"type\":\"DONE\"}\n");
         out.flush();
         closed = true;
+        abandoned = true;
     }
 
     private void work() {

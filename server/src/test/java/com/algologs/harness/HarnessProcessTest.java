@@ -125,6 +125,30 @@ class HarnessProcessTest {
         assertTrue(ms < 20_000, "child should exit soon after the budget, took " + ms + " ms");
     }
 
+    @Test
+    @Timeout(60)
+    void abandonedCallThatKeepsPrintingCannotWriteAfterDone() throws Exception {
+        String src = """
+                public class Chatty {
+                    public static void solve(int n) {
+                        if (n < 32) return;
+                        long i = 0;
+                        while (true) {
+                            System.out.println(i++);
+                            System.err.println(i);
+                        }
+                    }
+                }
+                """;
+        Run run = runChild("Chatty", src, "{\"budgetMs\":1000,\"stuckGraceMs\":300,\"jitWarmupMs\":10}");
+        assertEquals(0, run.exitCode, run.stdout());
+        for (Map<String, Object> line : run.lines) {
+            assertNotNull(line.get("type"), "every stdout line must be harness NDJSON");
+        }
+        assertEquals("BUDGET", run.lines.get(run.lines.size() - 2).get("reason"));
+        assertEquals(Map.of("type", "DONE"), run.lines.get(run.lines.size() - 1), "DONE must be the last line");
+    }
+
     // ------------------------------------------------------------------ helpers
 
     record Run(int exitCode, List<Map<String, Object>> lines, List<String> raw) {

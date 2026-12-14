@@ -75,6 +75,24 @@ class HarnessTest {
         return run(c.getName(), config);
     }
 
+    /**
+     * Runs a fixture whose call never returns. The harness deliberately leaves the null streams
+     * installed after abandoning the worker, so this checks that and then restores them.
+     */
+    static Result runAbandoning(Class<?> c, String config) {
+        PrintStream out = System.out;
+        PrintStream err = System.err;
+        try {
+            Result r = run(c, config);
+            assertTrue(System.out != out && System.err != err,
+                    "streams must stay redirected while the abandoned worker may still print");
+            return r;
+        } finally {
+            System.setOut(out);
+            System.setErr(err);
+        }
+    }
+
     static long num(Map<String, Object> line, String key) {
         return ((Number) line.get(key)).longValue();
     }
@@ -432,7 +450,7 @@ class HarnessTest {
     @Timeout(20)
     void watchdogAbandonsACallThatNeverReturns() {
         long t0 = System.nanoTime();
-        Result r = run(HangsScalar.class, "{\"budgetMs\":800,\"stuckGraceMs\":200,\"warmupRuns\":1,"
+        Result r = runAbandoning(HangsScalar.class, "{\"budgetMs\":800,\"stuckGraceMs\":200,\"warmupRuns\":1,"
                 + "\"timedRuns\":3,\"jitWarmupMs\":5}");
         long ms = (System.nanoTime() - t0) / 1_000_000;
         assertEquals(Harness.EXIT_OK, r.code(), r.raw());
@@ -447,7 +465,7 @@ class HarnessTest {
     @Test
     @Timeout(20)
     void watchdogSkipsRemainingShapes() {
-        Result r = run(HangsSorted.class, "{\"budgetMs\":900,\"stuckGraceMs\":200,\"warmupRuns\":1,"
+        Result r = runAbandoning(HangsSorted.class, "{\"budgetMs\":900,\"stuckGraceMs\":200,\"warmupRuns\":1,"
                 + "\"timedRuns\":3,\"jitWarmupMs\":5}");
         assertEquals(Harness.EXIT_OK, r.code(), r.raw());
         assertEquals("BUDGET", r.shapeDone("SORTED").get("reason"));

@@ -107,7 +107,8 @@ memory. Code that allocates temporary arrays at each recursion level (for exampl
 allocates a new buffer per merge) reports about `n log n` bytes in total.
 
 User code's `System.out` and `System.err` are redirected to a null stream while it runs, so user
-prints can't corrupt the NDJSON. stderr from the child should still be drained or discarded.
+prints can't corrupt the NDJSON. If the watchdog abandons a stuck call, the streams stay redirected until the JVM
+exits, so a call that keeps printing can never write after `DONE`. stderr from the child should still be drained or discarded.
 
 ## NDJSON output
 
