@@ -3,7 +3,8 @@ package com.algologs.llm;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.algologs.complexity.Complexity;
-import com.algologs.llm.LlmVerifier.Mismatch;
+import com.algologs.dto.ComplexitySummary;
+import com.algologs.dto.Mismatch;
 import com.algologs.llm.LlmVerifier.Verification;
 import com.algologs.worker.ComplexityClassifier;
 import com.algologs.worker.ComplexityClassifier.Classification;
@@ -88,19 +89,53 @@ class LlmVerifierTest {
     }
 
     @Test
-    void tooSlowCase_isAMismatchWithTheClassifierLabel() {
-        ComplexitySet expected = new ComplexitySet(Big.O_2N, Big.O_2N, Big.O_2N, Big.O_N);
+    void tooSlow_isConsistentWithCubicOrExponential_andDiffersFromSimplerClasses() {
+        ComplexitySet expected = new ComplexitySet(Big.O_2N, Big.O_N3, Big.O_N2, Big.O_N);
         ComplexityProfile profile = measured(TOO_SLOW, TOO_SLOW, TOO_SLOW, fit(Complexity.O_N));
 
         Verification v = LlmVerifier.verify(profile, expected);
 
         assertThat(v.verified()).isFalse();
-        assertThat(v.mismatches())
-                .hasSize(3)
-                .allSatisfy(m -> {
-                    assertThat(m.measured()).isEqualTo(ComplexityClassifier.TOO_SLOW);
-                    assertThat(m.expected()).isEqualTo("O(2ⁿ)");
-                });
+        assertThat(v.mismatches()).containsExactly(new Mismatch("worst", ComplexityClassifier.TOO_SLOW, "O(n²)"));
+    }
+
+    @Test
+    void tooSlowEverywhereWithExponentialExpectation_isVerified() {
+        ComplexitySet expected = new ComplexitySet(Big.O_2N, Big.O_2N, Big.O_2N, Big.O_N);
+        ComplexityProfile profile = measured(TOO_SLOW, TOO_SLOW, TOO_SLOW, fit(Complexity.O_N));
+
+        Verification v = LlmVerifier.verify(profile, expected);
+
+        assertThat(v.verified()).isTrue();
+        assertThat(v.mismatches()).isEmpty();
+    }
+
+    @Test
+    void labels_acceptEnumNamesOrDisplayForm() {
+        Verification v = LlmVerifier.verify(
+                new ComplexitySummary("O(n²)", "O(n²)", "O(n²)", "O(1)"),
+                new ComplexitySummary("O_N", "O_N2", "O(n²)", "o_1"));
+
+        assertThat(v.verified()).isTrue();
+        assertThat(v.mismatches()).containsExactly(new Mismatch("best", "O(n²)", "O(n)"));
+    }
+
+    @Test
+    void labels_unknownCasesNeverMismatchButBlockVerification() {
+        Verification v = LlmVerifier.verify(
+                new ComplexitySummary("O(n)", "O(n²)", null, "O(1)"),
+                new ComplexitySummary(null, "O(n²)", "O(n²)", "O(n)"));
+
+        assertThat(v.verified()).isFalse();
+        assertThat(v.mismatches()).containsExactly(new Mismatch("space", "O(1)", "O(n)"));
+    }
+
+    @Test
+    void labels_missingSideIsUnverifiedWithoutMismatches() {
+        ComplexitySummary measured = new ComplexitySummary("O(n)", "O(n)", "O(n)", "O(1)");
+
+        assertThat(LlmVerifier.verify(measured, null)).isEqualTo(new LlmVerifier.Verification(false, List.of()));
+        assertThat(LlmVerifier.verify(null, measured)).isEqualTo(new LlmVerifier.Verification(false, List.of()));
     }
 
     @Test
