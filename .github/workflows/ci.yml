@@ -56,6 +56,7 @@ jobs:
       - name: API end-to-end (four examples)
         run: E2E_OUT=e2e-results.json scripts/e2e.sh
       - name: Wait for the client dev server
+        if: success() || failure()
         run: |
           for i in $(seq 1 90); do
             curl -fsS http://localhost:5173/ | grep -q 'id="root"' && exit 0
@@ -63,6 +64,7 @@ jobs:
           done
           echo "client did not start" && exit 1
       - name: Browser end-to-end (live chart, refresh, export)
+        if: success() || failure()
         working-directory: scripts/e2e-browser
         run: E2E_ARTIFACTS=../../e2e-artifacts node run.mjs
       - name: Stack logs
