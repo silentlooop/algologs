@@ -86,8 +86,11 @@ public record AnalysisProperties(
     /** Redis job queue: max 200 queued jobs, then HTTP 503. */
     public record Queue(@NotBlank String key, @Positive int maxLength) {}
 
-    /** Number of concurrent analysis workers (1, so measurements don't compete for CPU). */
-    public record Worker(@Positive int concurrency) {}
+    /**
+     * Background analysis workers: {@code concurrency} loops (1, so measurements don't compete for CPU).
+     * {@code enabled = false} starts neither the workers nor stuck-job recovery (e.g. API-only tests).
+     */
+    public record Worker(boolean enabled, @Positive int concurrency) {}
 
     /** Every 2 min, reset RUNNING jobs older than 3 min to QUEUED; FAILED after 2 retries. */
     public record StuckJobRecovery(
