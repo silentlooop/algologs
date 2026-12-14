@@ -34,7 +34,7 @@ AnalysisWorker (background thread, BRPOP loop) ◀───────┘
 
 ### Classification
 
-For each candidate f ∈ {O(1), O(log n), O(n), O(n log n), O(n²), O(n³), O(2ⁿ)} the classifier computes ratios rᵢ = measuredᵢ / f(nᵢ); the candidate whose ratios vary least (lowest coefficient of variation) wins. Sizes faster than 0.05 ms are ignored as overhead-dominated (unless that leaves fewer than two points). Confidence = 1 − best/second-best; below 0.15 the simpler class is reported with `uncertain: true`. Fewer than 5 sizes measured → `≥ O(n³) or exponential (too slow to measure further)`. Memory under 1 KB at every size → O(1); otherwise the same fit with candidates O(1) … O(n²). `best` = SORTED, `average` = RANDOM, `worst` = REVERSED (order-less input types use RANDOM for all three), `space` = RANDOM memory.
+For each candidate f ∈ {O(1), O(log n), O(n), O(n log n), O(n²), O(n³), O(2ⁿ)} the classifier computes ratios rᵢ = measuredᵢ / f(nᵢ); the candidate whose ratios vary least (lowest coefficient of variation) wins. Sizes faster than 0.05 ms are ignored as overhead-dominated (unless that leaves fewer than three points). Confidence = 1 − best/second-best; below 0.15 the simpler class is reported with `uncertain: true`. Fewer than 5 sizes measured → `≥ O(n³) or exponential (too slow to measure further)`. Memory under 1 KB at every size → O(1); otherwise the same fit with candidates O(1) … O(n²). `best` = SORTED, `average` = RANDOM, `worst` = REVERSED (order-less input types use RANDOM for all three), `space` = RANDOM memory.
 
 ## Design decisions
 
@@ -146,4 +146,38 @@ CI (`.github/workflows/ci.yml`) runs the server tests, the client build, and an 
 
 ## Examples and observed results
 
-RESULTS_PLACEHOLDER
+The four reference examples live in [`scripts/examples/`](scripts/examples). The numbers below come from the CI **End-to-end** job (GitHub-hosted `ubuntu-latest` runner, `docker compose up --build`, **no Gemini key**, so `llmAvailable: false` throughout). Three full runs were made on 2026-12-14; timings differ slightly between runs, classifications are noted where they changed.
+
+| Example | Best | Average | Worst | Space | Confidence | Result |
+| --- | --- | --- | --- | --- | --- | --- |
+| [Bubble sort](scripts/examples/BubbleSort.java) (no early-exit flag) | O(n²) | O(n²) | O(n²) | O(1) | 61–62 % | as expected, all 3 runs |
+| [Merge sort](scripts/examples/MergeSort.java) (new arrays per merge) | O(n) in 2 runs, O(n log n) in 1 | O(n log n) | O(n log n) | O(n) | 21–32 % | time as expected except best (see below); space O(n) in all runs |
+| [Binary search](scripts/examples/BinarySearch.java) (`solve(int[] sorted, int target)`) | O(log n) | O(log n) | O(log n) | O(1) | 27 % | as expected, all 3 runs |
+| [Infinite loop](scripts/examples/InfiniteLoop.java) | — | — | — | — | — | `FAILED`, `errorCode: TIMEOUT` ("solve did not return within the time budget (shape SORTED)"), after ~28 s |
+
+With a Gemini key the bubble sort result additionally shows the LLM's expected best case: either O(n²) (rule 1 of the system prompt: no early-exit flag) or, if the model answers O(n), the mismatch line "Measured best case O(n²) differs from expected O(n)". `scripts/e2e.sh` accepts either.
+
+**Bubble sort.** The SORTED shape still runs every comparison (no early exit), so best = worst = O(n²): sorted input goes 53 ns at n = 16 → 13.4 ms at n = 16,384 → 840 ms at n = 131,072 (×4 per doubling). Random input is slowest (branch mispredictions on the swap) and stops the ladder at n = 32,768 (793 ms). No allocations at any size → O(1) space.
+
+**Merge sort, best case.** On already-sorted input every merge takes its first loop's left branch, so the SORTED curve is nearly linear: 0.26 µs at n = 16 → 1.95 ms at n = 131,072, about 12–16 ns per element across the range (log₂ n grows from 4 to 17 over the same range, but the cost per level is tiny and branch-predicted). The classifier's two best fits for this curve, O(n) and O(n log n), are close, and the winner changed between runs. This is a measurement result and was not tuned away; average (RANDOM) and worst (REVERSED) were O(n log n) in every run.
+
+**Merge sort, space.** Memory is measured as **total allocated bytes per call** (spec), and this implementation allocates two new arrays in every merge. The RANDOM memory curve was identical in all three runs and classified **O(n)**:
+
+| n | allocated bytes | bytes / n |
+| --- | --- | --- |
+| 16 | 800 | 50 |
+| 64 | 3,808 | 59.5 |
+| 256 | 17,376 | 67.9 |
+| 1,024 | 77,792 | 76 |
+| 4,096 | 344,032 | 84 |
+| 16,384 | 1,507,296 | 92 |
+| 65,536 | 6,553,568 | 100 |
+| 131,072 | 13,631,456 | 104 |
+
+Bytes per element grow by exactly 4 per doubling, i.e. the total is ≈ 4·n·log₂ n (one `int` copied per element per level) plus a linear term for array headers. So the true allocation growth is n log n, but with this constant the linear term dominates the ratio fit and O(n) scores best. Retained auxiliary space (the textbook answer) is O(n).
+
+**Binary search.** Tens of nanoseconds per call (batched): 5–6 ns at n = 16 → 133 ns at n = 131,072 on RANDOM input. All points are below the 0.05 ms "overhead" threshold, so the classifier fits all of them (it falls back to every point when fewer than three are usable) and picks O(log n) with low confidence. The SORTED curve has occasional cache-related steps (e.g. 110 → 214 ns) but still fits O(log n).
+
+**Infinite loop.** The harness splits its budget across the three shapes; a watchdog reports a `solve` call that outlives its shape's share (~28 s for the first shape) as `TIMEOUT`, and the server hard-kills the child JVM at 90 s regardless.
+
+**Frontend** (browser check, same runs): submitting from the editor navigates to `/results/:jobId` immediately; the time chart filled in point by point from 39 STOMP `MEASUREMENT` frames before the `RESULT` frame arrived; after a reload `/results/:jobId` showed the same report table and all 51 chart points; **JSON** export downloaded `algologs-analysis-<id>.json` with the full result; **PDF** export rendered the printable report and opened the print dialog (CI saves it as a PDF artifact). With no Gemini key the page shows "AI insights unavailable" and `—` for expected/optimized values.
