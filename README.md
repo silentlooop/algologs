@@ -24,7 +24,7 @@ AnalysisWorker (background thread, BRPOP loop) ◀───────┘
   → classify → join LLM → verify → speedup → save (DONE) → WebSocket RESULT
 ```
 
-1. **Submit.** The client `POST`s `/api/analyses` with `{ code, algorithmTypeHint }`. The server validates it (≤ 20 KB), applies the per-IP rate limit, and checks the result cache (same whitespace-normalized SHA-256 finished `DONE` within 7 days → that job id is returned immediately). Otherwise it stores the job as `QUEUED` and pushes its id onto a bounded Redis list. Response: `202 { jobId, status, topic }`. The client navigates to `/results/:jobId` at once.
+1. **Submit.** The client `POST`s `/api/analyses` with `{ code, algorithmTypeHint }`. The server validates it (≤ 20 KB), applies the per-IP rate limit (Redis-backed Bucket4j, shared across instances), and checks the result cache (same whitespace-normalized SHA-256 finished `DONE` within 7 days → that job id is returned immediately). Otherwise it stores the job as `QUEUED` and pushes its id onto a bounded Redis list. Response: `202 { jobId, status, topic }`. The client navigates to `/results/:jobId` at once.
 2. **Run.** `AnalysisWorker` (one loop by default, so measurements don't compete for CPU) `BRPOP`s the id. `CodeRunner` runs the `CodeGuard` static check, compiles with `javac` in a fresh temp dir and starts a **child JVM** (`-Xmx256m -Xss16m -XX:+UseSerialGC`) with the standalone `Harness`. User code never runs inside the server JVM.
 3. **Measure.** The Harness finds `solve` by reflection, generates inputs for its parameter types in three shapes (`SORTED`, `RANDOM`, `REVERSED`), and walks an adaptive size ladder (n = 16, 32, … 131,072; stops when the median exceeds 300 ms). Per size: fresh input copies, 3 warm-up calls, auto-batching below 2 ms, 5 timed runs → median time (`System.nanoTime`) and median allocated bytes (`ThreadMXBean.getThreadAllocatedBytes`, minus a no-op baseline). Each result is printed as an NDJSON line.
 4. **Stream.** The worker reads stdout line by line, saves every measurement and publishes it on STOMP topic `/topic/analyses/{id}` immediately, so the chart fills in live.
@@ -40,7 +40,7 @@ For each candidate f ∈ {O(1), O(log n), O(n), O(n log n), O(n²), O(n³), O(2�
 
 - **Measure, don't guess.** Complexity comes from timing the real code at growing sizes. The LLM is advisory: it names the algorithm, gives the textbook complexity, flags disagreements and suggests (never writes) an improvement. Its speedup claim is not trusted either: the speedup is calculated from the complexity classes.
 - **One app, two roles.** API and worker live in one Spring Boot app but only share Postgres and Redis, so the worker can be split out later (`WORKER_ENABLED=false` runs API only).
-- **Redis only as a queue; Postgres is the source of truth.** If a worker dies mid-job, `StuckJobRecovery` resets jobs `RUNNING` for more than 3 min (max 2 retries, then `FAILED`).
+- **Redis for the queue and rate limits; Postgres is the source of truth.** Redis holds only transient state (queued ids, rate-limit buckets). If a worker dies mid-job, `StuckJobRecovery` resets jobs `RUNNING` for more than 3 min (max 2 retries, then `FAILED`).
 - **Child JVM per job** with NDJSON over stdout: simple, language-neutral protocol (documented in [`server/docs/harness-protocol.md`](server/docs/harness-protocol.md)), real isolation from the server's heap, and a hard kill for runaway code.
 - **Fixed seed per job** (the job id) so inputs, and therefore results, are reproducible.
 - **Allocated bytes, not retained heap,** for memory: `getThreadAllocatedBytes` is precise and cheap per call, but it counts every allocation, including short-lived ones. See [Limits](#limits-and-known-caveats).
@@ -81,8 +81,9 @@ Defense in depth, **not a complete sandbox**. Do not expose a public instance wi
 1. **Process isolation:** user code runs only in a child JVM with heap/stack limits, killed forcibly when the 90 s budget runs out.
 2. **`CodeGuard` static check** rejects code that references `java.net`, `java.nio.file`, `java.io.File`, `FileInputStream`, `FileOutputStream`, `ProcessBuilder`, `Runtime`, `System.exit`, `Thread`, `ExecutorService`, `java.lang.reflect`, `ClassLoader`, `Unsafe`, `sun.`, `jdk.internal` (`FORBIDDEN_API`). It is a regex check on source text: it can be bypassed by sufficiently creative code and is **not** a complete sandbox. It raises the bar; the other layers limit the damage.
 3. **Runner environment:** the Docker image runs as a non-root user; each job gets a fresh temp dir (always deleted) and the child gets a minimal environment, so no secrets (`GEMINI_API_KEY`, DB password) are passed to user code.
-4. **Input handling:** JPA prepared statements only; Bean Validation on the request (`@NotBlank`, size limits); per-IP rate limiting (Bucket4j) and a bounded queue.
-5. **CORS** allows only the configured frontend origins (Vercel app + localhost by default) for `/api/**` and `/ws`.
+4. **Input handling:** JPA prepared statements only; Bean Validation on the request (`@NotBlank`, size limits); a bounded queue (200 → HTTP 503).
+5. **Rate limiting:** 5 submissions/min and 50/day per client IP (HTTP 429 with `Retry-After`). Bucket4j token buckets live in Redis (`algologs:ratelimit:<ip>`), so limits are shared by every server instance and survive restarts. The client IP comes from `X-Forwarded-For`, trusting only `TRUSTED_PROXY_HOPS` proxies. If Redis cannot be reached the check **fails open** (request allowed, `WARN` logged); submissions then fail at the queue instead of with a misleading 429. Details in [`server/README.md`](server/README.md#rate-limiting).
+6. **CORS** allows only the configured frontend origins (Vercel app + localhost by default) for `/api/**` and `/ws`.
 
 For a hostile multi-tenant deployment, also run the worker in its own container with no network access, a read-only filesystem and CPU/memory cgroup limits (or gVisor/Firecracker).
 
