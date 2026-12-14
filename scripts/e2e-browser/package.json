@@ -1,0 +1,12 @@
+{
+  "name": "algologs-e2e-browser",
+  "private": true,
+  "type": "module",
+  "description": "Browser end-to-end check of the client against a running stack (see scripts/e2e-browser/run.mjs).",
+  "scripts": {
+    "test": "node run.mjs"
+  },
+  "dependencies": {
+    "playwright": "1.49.1"
+  }
+}

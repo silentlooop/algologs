@@ -3,3 +3,10 @@ dist
 client/dist
 server/target
 .env
+
+# end-to-end check output
+scripts/e2e-browser/node_modules/
+scripts/e2e-browser/artifacts/
+e2e-artifacts/
+e2e-results.json
+compose.log

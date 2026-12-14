@@ -50,7 +50,9 @@ services:
   client:
     image: node:22-slim
     working_dir: /repo
-    command: sh -c "npm ci && npm --prefix client exec -- vite --host 0.0.0.0 --port 5173"
+    # `npm run --workspace client` runs Vite inside client/ (index.html, vite.config.js);
+    # running it from /repo serves the repo root and every page is a 404.
+    command: sh -c "npm ci && npm run dev --workspace client -- --host 0.0.0.0 --port 5173 --strictPort"
     environment:
       VITE_API_BASE_URL: http://localhost:8080
     volumes:

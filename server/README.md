@@ -21,6 +21,8 @@ Or run the full stack with `docker compose up --build` from the repo root. The D
 
 Integration tests use Testcontainers (Postgres + Redis) through `TestcontainersConfiguration` and are skipped when Docker is not available.
 
+End-to-end checks against the full `docker compose` stack live in the repo root's [`scripts/`](../scripts) (`e2e.sh` for the API, `e2e-browser/` for the client) and run in CI; see the [root README](../README.md#tests).
+
 ## Configuration
 
 Every tunable (code size, timeouts, ladder sizes, child JVM limits, rate limits, queue size, worker concurrency, stuck-job recovery, result cache, CORS) lives under `algologs.*` in `src/main/resources/application.yml` and is bound to `com.algologs.config.AnalysisProperties`. Any value can be overridden through an environment variable using Spring's relaxed binding, for example `ALGOLOGS_QUEUE_MAXLENGTH=500`.
@@ -91,6 +93,6 @@ Only the server publishes; client `SEND`s to `/topic/**` are dropped. The worker
 5. classifies best = `SORTED`, average = `RANDOM`, worst = `REVERSED` (order-less types use `RANDOM` for all three), space = `RANDOM` memory; joins the LLM (20 s timeout), verifies and computes the speedup;
 6. saves `DONE` (`finished_at`) and publishes `RESULT`. Any failure saves `FAILED` with an `errorCode` and publishes `ERROR`.
 
-The 90 s job budget covers compilation and measurement; when it runs out, the child's process tree is killed forcibly (`TIMEOUT`). A `solve` call that never returns is also `TIMEOUT`. The temp dir is always deleted. On shutdown, jobs in flight are aborted and put back on the queue.
+The 90 s job budget covers compilation and measurement; when it runs out, the child's process tree is killed forcibly (`TIMEOUT`). Inside the child, the harness splits its share of the budget evenly across the shapes still to measure, and a watchdog reports a single `solve` call that outlives its shape's share as `TIMEOUT` ("solve did not return within the time budget"). So an infinite loop on the first shape fails after roughly a third of the budget (~28 s in CI), and the 90 s hard kill is the backstop. The temp dir is always deleted. On shutdown, jobs in flight are aborted and put back on the queue.
 
 `StuckJobRecovery` runs every 2 min and resets jobs `RUNNING` for more than 3 min to `QUEUED` (requeued); after 2 retries the job is `FAILED` with `TIMEOUT`.
