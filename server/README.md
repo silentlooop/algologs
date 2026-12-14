@@ -34,6 +34,7 @@ Every tunable (code size, timeouts, ladder sizes, child JVM limits, rate limits,
 | `GEMINI_MODEL` | `gemini-2.5-flash` | Gemini model name |
 | `CORS_ALLOWED_ORIGINS` | Vercel app + localhost | Comma-separated allowed origins (patterns like `https://*.vercel.app` allowed); applies to `/api/**` and `/ws` |
 | `TRUSTED_PROXY_HOPS` | `1` | Reverse proxies in front of the app whose `X-Forwarded-For` entries are trusted for the client IP (Railway = 1; `0` = use the socket address) |
+| `WORKER_ENABLED` | `true` | Run the background analysis worker and stuck-job recovery in this instance (`false` = API only) |
 
 ## Endpoints
 
@@ -68,3 +69,18 @@ Only the server publishes; client `SEND`s to `/topic/**` are dropped. The worker
 ### Queue
 
 `QueueService` keeps analysis ids in a Redis list (`algologs.queue.key`). `enqueue` is an atomic bounded `LPUSH` (Lua) that throws `QueueFullException` at `max-length`; `requeue` ignores the bound (for already-accepted jobs, e.g. stuck-job recovery); `dequeue(Duration)` is a blocking `BRPOP` for the worker loop (keep the timeout to a few seconds, below the Redis command timeout); `length()` feeds `/api/health`.
+
+### Worker
+
+`AnalysisWorker` starts with the application (`algologs.worker.enabled`) and runs `algologs.worker.concurrency` loops (default 1, so measurements don't compete for CPU). Each loop `BRPOP`s a job id and:
+
+1. marks the job `RUNNING` (`started_at`) and publishes `STATUS`;
+2. runs `CodeRunner`: `CodeGuard` static check (`FORBIDDEN_API`, `NO_PUBLIC_CLASS`; not a complete sandbox), `javac` in a fresh temp dir (`COMPILE_ERROR` with javac's output, 15 s timeout), then the harness in a child JVM (`java -Xmx256m -Xss16m -XX:+UseSerialGC -cp <tempDir> com.algologs.harness.Harness <ClassName> <configJson>`) with a minimal environment (no server env vars or secrets);
+3. starts the LLM call in parallel as soon as the harness reports `START` (with `solve`'s parameter types and the user's category hint);
+4. saves and publishes every `MEASUREMENT` line as it arrives;
+5. classifies best = `SORTED`, average = `RANDOM`, worst = `REVERSED` (order-less types use `RANDOM` for all three), space = `RANDOM` memory; joins the LLM (20 s timeout), verifies and computes the speedup;
+6. saves `DONE` (`finished_at`) and publishes `RESULT`. Any failure saves `FAILED` with an `errorCode` and publishes `ERROR`.
+
+The 90 s job budget covers compilation and measurement; when it runs out, the child's process tree is killed forcibly (`TIMEOUT`). A `solve` call that never returns is also `TIMEOUT`. The temp dir is always deleted. On shutdown, jobs in flight are aborted and put back on the queue.
+
+`StuckJobRecovery` runs every 2 min and resets jobs `RUNNING` for more than 3 min to `QUEUED` (requeued); after 2 retries the job is `FAILED` with `TIMEOUT`.

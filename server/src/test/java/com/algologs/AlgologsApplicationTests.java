@@ -13,7 +13,10 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 /** Full application context against real Postgres + Redis. Skipped when Docker is unavailable. */
 @Testcontainers(disabledWithoutDocker = true)
 @Import(TestcontainersConfiguration.class)
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@SpringBootTest(
+        webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        // Jobs stay QUEUED: the background worker would otherwise pick up what these tests enqueue.
+        properties = "algologs.worker.enabled=false")
 class AlgologsApplicationTests {
 
     @Autowired

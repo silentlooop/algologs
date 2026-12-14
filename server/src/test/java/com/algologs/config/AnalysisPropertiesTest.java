@@ -53,6 +53,7 @@ class AnalysisPropertiesTest {
         assertThat(props.queue().maxLength()).isEqualTo(200);
         assertThat(props.queue().key()).isNotBlank();
         assertThat(props.worker().concurrency()).isEqualTo(1);
+        assertThat(props.worker().enabled()).isTrue();
 
         var stuck = props.stuckJobRecovery();
         assertThat(stuck.interval()).isEqualTo(Duration.ofMinutes(2));

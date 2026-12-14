@@ -313,6 +313,9 @@ class CodeRunnerTest {
         r.abortAll();
         assertThatThrownBy(() -> run.get(10, TimeUnit.SECONDS))
                 .hasCauseInstanceOf(CodeRunner.RunAbortedException.class);
+
+        // Only runs in flight are aborted: the runner keeps working afterwards (worker restart).
+        assertThat(r.run(2, BUBBLE_SORT, new Recorder()).ok()).isTrue();
     }
 
     private static Set<Path> jobDirs() throws IOException {
