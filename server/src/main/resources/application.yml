@@ -1,0 +1,68 @@
+server:
+  port: ${PORT:8080}
+  shutdown: graceful
+
+spring:
+  application:
+    name: algologs
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/algologs}
+    username: ${DB_USERNAME:algologs}
+    password: ${DB_PASSWORD:algologs}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate # schema is owned by Flyway
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+
+# All analysis tunables (bound by com.algologs.config.AnalysisProperties).
+# Defaults follow the spec's Limits table.
+algologs:
+  code:
+    max-size-bytes: 20480          # 20 KB
+  compile:
+    timeout: 15s
+  measurement:
+    max-run-time-per-size: 300ms   # median per size before the ladder stops
+    start-n: 16
+    max-n: 131072
+    min-sizes: 5                   # fewer sizes => "too slow to measure further"
+    warmup-runs: 3
+    timed-runs: 5
+    batch-min-time: 2ms            # auto-batch calls faster than this
+    classify-min-time: 50us        # ignore overhead-dominated sizes (< 0.05 ms)
+    flat-memory-bytes: 1024        # < 1 KB at every size => O(1) space
+    uncertain-confidence: 0.15
+  job:
+    budget: 90s                    # child JVM hard-killed after this
+  child-jvm:
+    heap-mb: 256
+    stack-mb: 16
+  llm:
+    timeout: 20s
+    temperature: 0.1
+    model: ${GEMINI_MODEL:gemini-2.5-flash}
+    api-key: ${GEMINI_API_KEY:}
+  rate-limit:
+    per-minute: 5
+    per-day: 50
+  queue:
+    key: algologs:queue
+    max-length: 200                # then HTTP 503
+  worker:
+    concurrency: 1
+  stuck-job-recovery:
+    interval: 2m
+    stale-after: 3m
+    max-retries: 2
+  result-cache:
+    ttl: 7d
+  cors:
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:https://algologs-client.vercel.app,http://localhost:5173,http://localhost:4173}
