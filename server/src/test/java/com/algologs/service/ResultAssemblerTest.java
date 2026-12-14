@@ -157,10 +157,32 @@ class ResultAssemblerTest {
 
     @Test
     void tooSlowIsConsistentWithCubicOrExponentialExpectation() {
-        var measured = new com.algologs.dto.ComplexitySummary(TOO_SLOW, TOO_SLOW, TOO_SLOW, "O(1)");
-        var expected = new com.algologs.dto.ComplexitySummary("O(2ⁿ)", "O(n³)", "O(n²)", "O(1)");
-        assertThat(ResultAssembler.mismatches(measured, expected))
-                .containsExactly(new Mismatch("worst", TOO_SLOW, "O(n²)"));
+        Analysis a = doneBubbleSort();
+        a.setMeasuredBest(TOO_SLOW);
+        a.setMeasuredAverage(TOO_SLOW);
+        a.setMeasuredWorst(TOO_SLOW);
+        a.setLlmInsight("""
+                {"algorithmName":"X","expected":{"best":"O_2N","average":"O_N3","worst":"O_N2","space":"O_1"}}
+                """);
+
+        AnalysisResultDto dto = assembler.toDto(a, List.of());
+
+        assertThat(dto.mismatches()).containsExactly(new Mismatch("worst", TOO_SLOW, "O(n²)"));
+        assertThat(dto.verified()).isFalse();
+    }
+
+    @Test
+    void verifiedComesFromTheVerifierNotTheStoredColumn() {
+        Analysis a = doneBubbleSort();
+        a.setVerified(true); // stale/inconsistent stored value
+        a.setMeasuredWorst("O(n³)");
+        a.setLlmInsight(BUBBLE_INSIGHT);
+
+        AnalysisResultDto dto = assembler.toDto(a, List.of());
+
+        assertThat(dto.verified()).isFalse();
+        assertThat(dto.mismatches())
+                .containsExactly(new Mismatch("best", "O(n²)", "O(n)"), new Mismatch("worst", "O(n³)", "O(n²)"));
     }
 
     @Test
