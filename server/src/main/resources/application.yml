@@ -53,6 +53,7 @@ algologs:
   rate-limit:
     per-minute: 5
     per-day: 50
+    trusted-proxy-hops: ${TRUSTED_PROXY_HOPS:1} # proxies in front of the app (Railway edge = 1)
   queue:
     key: algologs:queue
     max-length: 200                # then HTTP 503

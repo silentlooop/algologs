@@ -76,8 +76,12 @@ public record AnalysisProperties(
             @NotBlank String model,
             String apiKey) {}
 
-    /** Per-IP rate limits: 5/min and 50/day, then HTTP 429. */
-    public record RateLimit(@Positive int perMinute, @Positive int perDay) {}
+    /**
+     * Per-IP rate limits: 5/min and 50/day, then HTTP 429. {@code trustedProxyHops} is the number of reverse
+     * proxies in front of the app (1 on Railway) whose {@code X-Forwarded-For} entries are trusted; 0 ignores
+     * the header and uses the socket address.
+     */
+    public record RateLimit(@Positive int perMinute, @Positive int perDay, @PositiveOrZero int trustedProxyHops) {}
 
     /** Redis job queue: max 200 queued jobs, then HTTP 503. */
     public record Queue(@NotBlank String key, @Positive int maxLength) {}

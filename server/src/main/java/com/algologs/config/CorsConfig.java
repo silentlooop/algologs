@@ -1,0 +1,31 @@
+package com.algologs.config;
+
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.web.servlet.config.annotation.CorsRegistry;
+import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
+
+/**
+ * CORS for the REST API: only {@code algologs.cors.allowed-origins} (Vercel frontend + localhost). Entries may
+ * be patterns such as {@code https://*.vercel.app}. The same list guards {@code /ws} (see {@link WebSocketConfig}).
+ */
+@Configuration(proxyBeanMethods = false)
+@EnableConfigurationProperties(AnalysisProperties.class) // also available in @WebMvcTest slices
+public class CorsConfig implements WebMvcConfigurer {
+
+    private final AnalysisProperties properties;
+
+    public CorsConfig(AnalysisProperties properties) {
+        this.properties = properties;
+    }
+
+    @Override
+    public void addCorsMappings(CorsRegistry registry) {
+        registry.addMapping("/api/**")
+                .allowedOriginPatterns(properties.cors().allowedOrigins().toArray(String[]::new))
+                .allowedMethods("GET", "POST", "OPTIONS")
+                .allowedHeaders("*")
+                .exposedHeaders("Location", "Retry-After")
+                .maxAge(3600);
+    }
+}
