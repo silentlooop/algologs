@@ -4,7 +4,12 @@
 FROM maven:3.9-eclipse-temurin-21 AS build
 WORKDIR /build
 COPY pom.xml ./
-RUN --mount=type=cache,target=/root/.m2 mvn -B -q dependency:go-offline
+# Retry: a dropped connection to Maven Central should not fail the whole image build.
+RUN --mount=type=cache,target=/root/.m2 \
+    for attempt in 1 2 3; do \
+      mvn -B -q dependency:go-offline && exit 0; \
+      echo "dependency download failed (attempt $attempt), retrying"; sleep 10; \
+    done; exit 1
 COPY src src
 RUN --mount=type=cache,target=/root/.m2 mvn -B -q package -DskipTests \
     && cp target/algologs-server-*.jar /build/app.jar
