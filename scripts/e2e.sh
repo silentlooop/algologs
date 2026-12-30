@@ -2,7 +2,7 @@
 # End-to-end check against a running stack (`docker compose up --build`).
 #
 # Submits the four reference examples in scripts/examples/ through the real API
-# (POST /api/analyses, then polls GET /api/analyses/{id}), checks the results and prints
+# (POST /api/analyses, then polls GET /api/analyses/{publicId}), checks the results and prints
 # a summary table plus the raw time/memory curves.
 #
 #   BASE_URL        API base URL (default http://localhost:8080)
@@ -61,7 +61,7 @@ for idx in "${!NAMES[@]}"; do
     echo "POST $name returned HTTP $status: $json" >&2
     exit 1
   fi
-  jq -r .jobId <<<"$json" >"$WORK/$name.id"
+  jq -r .publicId <<<"$json" >"$WORK/$name.id"
   topic="$(jq -r .topic <<<"$json")"
   echo "Submitted $name -> job $(job "$name") ($(jq -r .status <<<"$json"), topic $topic)"
   [ "$topic" = "/topic/analyses/$(job "$name")" ] || fail "$name: unexpected topic $topic"
@@ -167,7 +167,7 @@ table="$(
   echo '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |'
   for name in "${NAMES[@]}"; do
     jq -r --arg name "$name" '
-      [ $name, (.jobId|tostring), .status,
+      [ $name, .publicId, .status,
         (.measured.best // "—"), (.measured.average // "—"), (.measured.worst // "—"), (.measured.space // "—"),
         (if .confidence == null then "—" else (.confidence * 100 | round | tostring) + "%" end),
         (.uncertain|tostring), (.llmAvailable|tostring),
