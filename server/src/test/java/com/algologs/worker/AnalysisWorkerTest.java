@@ -41,6 +41,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.function.DoubleUnaryOperator;
+import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -51,6 +52,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 class AnalysisWorkerTest {
 
     private static final long JOB = 17L;
+    private static final UUID PUBLIC_ID = UUID.fromString("00000000-0000-0000-0000-000000000017");
     private static final String CODE = "public class BubbleSort { public static void solve(int[] a) {} }";
     private static final LlmInsight BUBBLE = new LlmInsight(
             "Bubble Sort",
@@ -77,6 +79,7 @@ class AnalysisWorkerTest {
         analysis = new Analysis(CODE, "h".repeat(64), "127.0.0.1");
         analysis.setAlgorithmTypeHint("Sorting");
         ReflectionTestUtils.setField(analysis, "id", JOB);
+        ReflectionTestUtils.setField(analysis, "publicId", PUBLIC_ID);
         when(analyses.findById(JOB)).thenReturn(Optional.of(analysis));
         when(analyses.save(any(Analysis.class))).thenAnswer(inv -> inv.getArgument(0));
         when(assembler.toDto(any(Analysis.class))).thenReturn(mock(AnalysisResultDto.class));
@@ -156,13 +159,13 @@ class AnalysisWorkerTest {
 
         InOrder order = inOrder(measurements, publisher, assembler);
         order.verify(measurements).deleteByAnalysisId(JOB);
-        order.verify(publisher).publishStatus(JOB, AnalysisStatus.RUNNING);
+        order.verify(publisher).publishStatus(PUBLIC_ID, AnalysisStatus.RUNNING);
         order.verify(measurements).save(any(Measurement.class));
-        order.verify(publisher).publishMeasurement(JOB, "SORTED", 16, 1e-5 * 16 * 16, 0L);
+        order.verify(publisher).publishMeasurement(PUBLIC_ID, "SORTED", 16, 1e-5 * 16 * 16, 0L);
         order.verify(assembler).toDto(analysis);
         order.verify(publisher).publishResult(any());
-        verify(publisher, times(27)).publishMeasurement(eq(JOB), anyString(), any(Integer.class), any(Double.class), anyLong());
-        verify(publisher, never()).publishError(anyLong(), anyString(), anyString());
+        verify(publisher, times(27)).publishMeasurement(eq(PUBLIC_ID), anyString(), any(Integer.class), any(Double.class), anyLong());
+        verify(publisher, never()).publishError(any(), anyString(), anyString());
     }
 
     @Test
@@ -292,7 +295,7 @@ class AnalysisWorkerTest {
         assertThat(analysis.getErrorMessage()).isEqualTo("Broken.java:3: error");
         assertThat(analysis.getClassName()).isEqualTo("Broken");
         assertThat(analysis.getFinishedAt()).isNotNull();
-        verify(publisher).publishError(JOB, "COMPILE_ERROR", "Broken.java:3: error");
+        verify(publisher).publishError(PUBLIC_ID, "COMPILE_ERROR", "Broken.java:3: error");
         verify(publisher, never()).publishResult(any());
         verify(llmClient, never()).analyze(anyString(), anyString(), any());
     }
@@ -309,7 +312,7 @@ class AnalysisWorkerTest {
         assertThat(analysis.getStatus()).isEqualTo(AnalysisStatus.FAILED);
         assertThat(analysis.getErrorCode()).isEqualTo("RUNTIME_EXCEPTION");
         assertThat(analysis.getLlmInsight()).isNull();
-        verify(publisher).publishError(eq(JOB), eq("RUNTIME_EXCEPTION"), anyString());
+        verify(publisher).publishError(eq(PUBLIC_ID), eq("RUNTIME_EXCEPTION"), anyString());
     }
 
     @Test
@@ -320,7 +323,7 @@ class AnalysisWorkerTest {
 
         assertThat(analysis.getStatus()).isEqualTo(AnalysisStatus.FAILED);
         assertThat(analysis.getErrorCode()).isEqualTo("INTERNAL_ERROR");
-        verify(publisher).publishError(eq(JOB), eq("INTERNAL_ERROR"), anyString());
+        verify(publisher).publishError(eq(PUBLIC_ID), eq("INTERNAL_ERROR"), anyString());
     }
 
     @Test
@@ -333,7 +336,7 @@ class AnalysisWorkerTest {
         assertThat(analysis.getStartedAt()).isNull();
         assertThat(analysis.getRetryCount()).isZero();
         verify(queue).requeue(JOB);
-        verify(publisher, never()).publishError(anyLong(), anyString(), anyString());
+        verify(publisher, never()).publishError(any(), anyString(), anyString());
     }
 
     @Test

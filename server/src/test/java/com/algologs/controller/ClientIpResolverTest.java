@@ -12,7 +12,7 @@ class ClientIpResolverTest {
 
     static ClientIpResolver resolver(int hops) {
         AnalysisProperties props = mock(AnalysisProperties.class);
-        when(props.rateLimit()).thenReturn(new AnalysisProperties.RateLimit(5, 50, hops));
+        when(props.rateLimit()).thenReturn(new AnalysisProperties.RateLimit(20, 300, 3, 30, 60, hops));
         return new ClientIpResolver(props);
     }
 

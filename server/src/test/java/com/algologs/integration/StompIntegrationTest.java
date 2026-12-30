@@ -10,6 +10,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.lang.reflect.Type;
 import java.time.Instant;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -67,7 +68,7 @@ class StompIntegrationTest {
         client.stop();
     }
 
-    private void subscribe(long jobId) {
+    private void subscribe(UUID jobId) {
         session.subscribe("/topic/analyses/" + jobId, new StompFrameHandler() {
             @Override
             public Type getPayloadType(StompHeaders headers) {
@@ -96,12 +97,12 @@ class StompIntegrationTest {
 
     @Test
     void receivesPublishedMeasurementStatusResultAndErrorEvents() throws Exception {
-        long jobId = 4242;
+        UUID jobId = UUID.randomUUID();
         subscribe(jobId);
 
         JsonNode measurement = awaitFirst(() -> publisher.publishMeasurement(jobId, "RANDOM", 1024, 1.25, 8192));
         assertThat(measurement.get("type").asText()).isEqualTo("MEASUREMENT");
-        assertThat(measurement.get("jobId").asLong()).isEqualTo(jobId);
+        assertThat(measurement.get("publicId").asText()).isEqualTo(jobId.toString());
         assertThat(measurement.get("shape").asText()).isEqualTo("RANDOM");
         assertThat(measurement.get("n").asInt()).isEqualTo(1024);
         assertThat(measurement.get("timeMs").asDouble()).isEqualTo(1.25);
@@ -120,7 +121,7 @@ class StompIntegrationTest {
         JsonNode result = received.poll(5, TimeUnit.SECONDS);
         assertThat(result.get("type").asText()).isEqualTo("RESULT");
         assertThat(result.get("status").asText()).isEqualTo("DONE");
-        assertThat(result.get("result").get("jobId").asLong()).isEqualTo(jobId);
+        assertThat(result.get("result").get("publicId").asText()).isEqualTo(jobId.toString());
         assertThat(result.get("result").get("algorithmName").asText()).isEqualTo("Bubble Sort");
         assertThat(result.get("result").get("finishedAt").asText()).isEqualTo("2026-12-14T10:00:30Z");
 
@@ -133,20 +134,22 @@ class StompIntegrationTest {
 
     @Test
     void eventsAreScopedToTheirJobTopic() throws Exception {
-        subscribe(1001);
-        awaitFirst(() -> publisher.publishStatus(1001, AnalysisStatus.RUNNING));
+        UUID mine = UUID.randomUUID();
+        UUID other = UUID.randomUUID();
+        subscribe(mine);
+        awaitFirst(() -> publisher.publishStatus(mine, AnalysisStatus.RUNNING));
         received.clear();
 
-        publisher.publishStatus(1002, AnalysisStatus.RUNNING);
-        publisher.publishStatus(1001, AnalysisStatus.QUEUED);
+        publisher.publishStatus(other, AnalysisStatus.RUNNING);
+        publisher.publishStatus(mine, AnalysisStatus.QUEUED);
         JsonNode next = received.poll(5, TimeUnit.SECONDS);
-        assertThat(next.get("jobId").asLong()).isEqualTo(1001);
+        assertThat(next.get("publicId").asText()).isEqualTo(mine.toString());
         assertThat(received.poll(300, TimeUnit.MILLISECONDS)).isNull();
     }
 
     @Test
     void clientsCannotPublishToTopics() throws Exception {
-        long jobId = 777;
+        UUID jobId = UUID.randomUUID();
         subscribe(jobId);
         awaitFirst(() -> publisher.publishStatus(jobId, AnalysisStatus.RUNNING));
         received.clear();
@@ -158,5 +161,26 @@ class StompIntegrationTest {
         assertThat(next.has("fake")).isFalse();
         assertThat(next.get("type").asText()).isEqualTo("STATUS");
         assertThat(received.poll(500, TimeUnit.MILLISECONDS)).isNull();
+    }
+
+    @Test
+    void wildcardSubscriptionsGetNothing() throws Exception {
+        UUID jobId = UUID.randomUUID();
+        BlockingQueue<Object> leaked = new LinkedBlockingQueue<>();
+        session.subscribe("/topic/**", new StompFrameHandler() {
+            @Override
+            public Type getPayloadType(StompHeaders headers) {
+                return byte[].class;
+            }
+
+            @Override
+            public void handleFrame(StompHeaders headers, Object payload) {
+                leaked.add(payload);
+            }
+        });
+        subscribe(jobId);
+        awaitFirst(() -> publisher.publishStatus(jobId, AnalysisStatus.RUNNING));
+
+        assertThat(leaked.poll(500, TimeUnit.MILLISECONDS)).isNull();
     }
 }

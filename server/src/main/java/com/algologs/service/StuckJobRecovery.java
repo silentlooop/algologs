@@ -118,7 +118,7 @@ public class StuckJobRecovery {
         job.setErrorMessage(GAVE_UP_MESSAGE);
         job.setFinishedAt(clock.instant());
         analyses.save(job);
-        publisher.publishError(job.getId(), ErrorCode.TIMEOUT.name(), GAVE_UP_MESSAGE);
+        publisher.publishError(job.getPublicId(), ErrorCode.TIMEOUT.name(), GAVE_UP_MESSAGE);
         log.warn("Analysis {} stuck after {} retries; marked FAILED", job.getId(), job.getRetryCount());
     }
 }

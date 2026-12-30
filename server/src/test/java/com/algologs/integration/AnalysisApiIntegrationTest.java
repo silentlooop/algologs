@@ -71,60 +71,65 @@ class AnalysisApiIntegrationTest {
         AnalyzeResponse body = response.getBody();
         assertThat(body).isNotNull();
         assertThat(body.status()).isEqualTo(AnalysisStatus.QUEUED);
-        assertThat(body.topic()).isEqualTo("/topic/analyses/" + body.jobId());
+        assertThat(body.topic()).isEqualTo("/topic/analyses/" + body.publicId());
 
-        Analysis row = analyses.findById(body.jobId()).orElseThrow();
+        Analysis row = analyses.findByPublicId(body.publicId()).orElseThrow();
         assertThat(row.getCode()).isEqualTo(code);
         assertThat(row.getClientIp()).isEqualTo(ip);
         assertThat(row.getAlgorithmTypeHint()).isEqualTo("Sorting");
         assertThat(row.getCodeHash()).hasSize(64);
 
         ResponseEntity<AnalysisResultDto> get =
-                rest.getForEntity("/api/analyses/" + body.jobId(), AnalysisResultDto.class);
+                rest.getForEntity("/api/analyses/" + body.publicId(), AnalysisResultDto.class);
         assertThat(get.getStatusCode()).isEqualTo(HttpStatus.OK);
-        assertThat(get.getBody().jobId()).isEqualTo(body.jobId());
+        assertThat(get.getBody().publicId()).isEqualTo(body.publicId());
         assertThat(get.getBody().createdAt()).isNotNull();
     }
 
     @Test
     void doneResultIsReusedForSameCodeModuloWhitespaceWithin7Days() {
         String code = uniqueCode();
-        long first = post(new AnalyzeRequest(code, null), freshIp()).getBody().jobId();
+        UUID first = post(new AnalyzeRequest(code, null), freshIp()).getBody().publicId();
 
         // Not DONE yet: a resubmission is a new job.
-        long second = post(new AnalyzeRequest(code, null), freshIp()).getBody().jobId();
+        UUID second = post(new AnalyzeRequest(code, null), freshIp()).getBody().publicId();
         assertThat(second).isNotEqualTo(first);
 
-        jdbc.update("update analysis set status = 'DONE' where id = ?", first);
+        jdbc.update("update analysis set status = 'DONE' where public_id = ?", first);
 
         String reformatted = "  " + code.replace("\n", "\r\n\t  ") + "\n\n";
         ResponseEntity<AnalyzeResponse> hit = post(new AnalyzeRequest(reformatted, "Searching"), freshIp());
         assertThat(hit.getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
-        assertThat(hit.getBody().jobId()).isEqualTo(first);
+        assertThat(hit.getBody().publicId()).isEqualTo(first);
         assertThat(hit.getBody().status()).isEqualTo(AnalysisStatus.DONE);
         assertThat(hit.getBody().topic()).isEqualTo("/topic/analyses/" + first);
 
         // Older than the 7-day TTL: re-run.
-        jdbc.update("update analysis set created_at = now() - interval '8 days' where id = ?", first);
+        jdbc.update("update analysis set created_at = now() - interval '8 days' where public_id = ?", first);
         ResponseEntity<AnalyzeResponse> stale = post(new AnalyzeRequest(code, null), freshIp());
-        assertThat(stale.getBody().jobId()).isNotEqualTo(first);
+        assertThat(stale.getBody().publicId()).isNotEqualTo(first);
         assertThat(stale.getBody().status()).isEqualTo(AnalysisStatus.QUEUED);
     }
 
     @Test
-    void sixthSubmissionInAMinuteFromOneIpIs429() {
+    void fourthAnonymousSubmissionInAMinuteIs429() {
         String ip = freshIp();
-        for (int i = 0; i < 5; i++) {
-            assertThat(post(new AnalyzeRequest(uniqueCode(), null), ip).getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
+        String client = "algologs_cid=" + UUID.randomUUID();
+        HttpHeaders sameClient = headers(ip);
+        sameClient.add(HttpHeaders.COOKIE, client);
+        for (int i = 0; i < 3; i++) {
+            assertThat(rest.exchange("/api/analyses", HttpMethod.POST,
+                            new HttpEntity<>(new AnalyzeRequest(uniqueCode(), null), sameClient), String.class)
+                    .getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
         }
         ResponseEntity<ErrorResponse> limited = rest.exchange(
-                "/api/analyses", HttpMethod.POST, new HttpEntity<>(new AnalyzeRequest(uniqueCode(), null), headers(ip)),
+                "/api/analyses", HttpMethod.POST, new HttpEntity<>(new AnalyzeRequest(uniqueCode(), null), sameClient),
                 ErrorResponse.class);
         assertThat(limited.getStatusCode()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
         assertThat(limited.getHeaders().getFirst("Retry-After")).isNotBlank();
         assertThat(limited.getBody().message()).contains("Rate limit");
 
-        // Another IP is unaffected.
+        // A client without the cookie is a new one.
         assertThat(post(new AnalyzeRequest(uniqueCode(), null), freshIp()).getStatusCode())
                 .isEqualTo(HttpStatus.ACCEPTED);
     }
@@ -138,7 +143,7 @@ class AnalysisApiIntegrationTest {
 
     @Test
     void unknownIdIs404() {
-        ResponseEntity<ErrorResponse> response = rest.getForEntity("/api/analyses/987654321", ErrorResponse.class);
+        ResponseEntity<ErrorResponse> response = rest.getForEntity("/api/analyses/" + UUID.randomUUID(), ErrorResponse.class);
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
         assertThat(response.getBody().status()).isEqualTo(404);
     }

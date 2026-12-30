@@ -67,7 +67,7 @@ class StuckJobRecoveryTest {
         assertThat(stuck.getStartedAt()).isNull();
         verify(measurements).deleteByAnalysisId(5L);
         verify(queue).requeue(5L);
-        verify(publisher, never()).publishError(any(Long.class), any(), any());
+        verify(publisher, never()).publishError(any(), any(), any());
     }
 
     @Test
@@ -81,7 +81,7 @@ class StuckJobRecoveryTest {
         assertThat(stuck.getErrorCode()).isEqualTo("TIMEOUT");
         assertThat(stuck.getFinishedAt()).isEqualTo(NOW);
         verify(queue, never()).requeue(6L);
-        verify(publisher).publishError(6L, "TIMEOUT", StuckJobRecovery.GAVE_UP_MESSAGE);
+        verify(publisher).publishError(stuck.getPublicId(), "TIMEOUT", StuckJobRecovery.GAVE_UP_MESSAGE);
     }
 
     @Test

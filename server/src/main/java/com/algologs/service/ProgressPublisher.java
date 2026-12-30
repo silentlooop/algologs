@@ -4,13 +4,14 @@ import com.algologs.dto.AnalysisResultDto;
 import com.algologs.dto.AnalyzeResponse;
 import com.algologs.dto.ProgressEvent;
 import com.algologs.entity.AnalysisStatus;
+import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Service;
 
 /**
- * Pushes {@link ProgressEvent}s to {@code /topic/analyses/{id}}. Called by the worker. Publishing is
+ * Pushes {@link ProgressEvent}s to {@code /topic/analyses/{publicId}}. Called by the worker. Publishing is
  * best-effort: a failure is logged and never breaks the job (clients also poll {@code GET /api/analyses/{id}}).
  */
 @Service
@@ -25,30 +26,30 @@ public class ProgressPublisher {
     }
 
     /** {@code STATUS}, e.g. when the worker picks the job up ({@code RUNNING}). */
-    public void publishStatus(long jobId, AnalysisStatus status) {
-        publish(ProgressEvent.status(jobId, status));
+    public void publishStatus(UUID publicId, AnalysisStatus status) {
+        publish(ProgressEvent.status(publicId, status));
     }
 
     /** {@code MEASUREMENT}: one measured size of one shape, sent live as the harness reports it. */
-    public void publishMeasurement(long jobId, String shape, int n, double timeMs, long memoryBytes) {
-        publish(ProgressEvent.measurement(jobId, shape, n, timeMs, memoryBytes));
+    public void publishMeasurement(UUID publicId, String shape, int n, double timeMs, long memoryBytes) {
+        publish(ProgressEvent.measurement(publicId, shape, n, timeMs, memoryBytes));
     }
 
     /** {@code RESULT}: the final {@link AnalysisResultDto} (normally status {@code DONE}). */
     public void publishResult(AnalysisResultDto result) {
-        publish(ProgressEvent.result(result.jobId(), result));
+        publish(ProgressEvent.result(result.publicId(), result));
     }
 
     /** {@code ERROR}: the job {@code FAILED} with an error code (e.g. {@code COMPILE_ERROR}). */
-    public void publishError(long jobId, String errorCode, String errorMessage) {
-        publish(ProgressEvent.error(jobId, errorCode, errorMessage));
+    public void publishError(UUID publicId, String errorCode, String errorMessage) {
+        publish(ProgressEvent.error(publicId, errorCode, errorMessage));
     }
 
     private void publish(ProgressEvent event) {
         try {
-            messaging.convertAndSend(AnalyzeResponse.topicFor(event.jobId()), event);
+            messaging.convertAndSend(AnalyzeResponse.topicFor(event.publicId()), event);
         } catch (RuntimeException e) {
-            log.warn("Could not publish {} for analysis {}", event.type(), event.jobId(), e);
+            log.warn("Could not publish {} for analysis {}", event.type(), event.publicId(), e);
         }
     }
 }

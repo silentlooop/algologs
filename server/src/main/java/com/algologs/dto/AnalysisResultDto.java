@@ -3,9 +3,10 @@ package com.algologs.dto;
 import com.algologs.entity.AnalysisStatus;
 import java.time.Instant;
 import java.util.List;
+import java.util.UUID;
 
 /**
- * Full result of an analysis, returned by {@code GET /api/analyses/{id}} for any status and pushed as the
+ * Full result of an analysis, returned by {@code GET /api/analyses/{publicId}} for any status and pushed as the
  * WebSocket {@code RESULT} event. Built by {@code ResultAssembler}.
  *
  * <p>LLM-derived fields ({@code algorithmName}, {@code category}, {@code expected}, {@code optimized},
@@ -13,7 +14,7 @@ import java.util.List;
  * answer. {@code mismatches} and the curves are never {@code null}.
  */
 public record AnalysisResultDto(
-        Long jobId,
+        UUID publicId,
         AnalysisStatus status,
         String errorCode,
         String errorMessage,

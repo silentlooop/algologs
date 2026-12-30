@@ -26,7 +26,7 @@ public class CorsConfig implements WebMvcConfigurer {
                 .allowedMethods("GET", "POST", "DELETE", "OPTIONS")
                 .allowedHeaders("Authorization", "Content-Type", "X-Requested-With")
                 .allowCredentials(true)
-                .exposedHeaders("Location", "Retry-After")
+                .exposedHeaders("Location", "Retry-After", "X-RateLimit-Remaining")
                 .maxAge(3600);
     }
 }

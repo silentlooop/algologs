@@ -129,7 +129,7 @@ class AnalysisWorkerIntegrationTest {
 
     @Test
     void bubbleSortIsMeasuredAndCompletedThroughTheQueue() {
-        long id = submit(BUBBLE_SORT.formatted(UUID.randomUUID()), "Sorting");
+        UUID id = submit(BUBBLE_SORT.formatted(UUID.randomUUID()), "Sorting");
 
         AnalysisResultDto result = awaitTerminal(id);
 
@@ -146,7 +146,7 @@ class AnalysisWorkerIntegrationTest {
         assertThat(result.timeCurve()).extracting(DataPoint::shape).contains("SORTED", "RANDOM", "REVERSED");
         assertThat(result.finishedAt()).isNotNull();
 
-        Analysis row = analyses.findById(id).orElseThrow();
+        Analysis row = analyses.findByPublicId(id).orElseThrow();
         assertThat(row.getClassName()).isEqualTo("BubbleSort");
         assertThat(row.getParameterTypes()).isEqualTo("int[]");
         assertThat(row.getStartedAt()).isNotNull();
@@ -161,7 +161,7 @@ class AnalysisWorkerIntegrationTest {
     void compileErrorFailsTheJob() {
         String code = "public class Broken {\n    public static void solve(int[] a) { int x = \"s\"; }\n}\n// "
                 + UUID.randomUUID();
-        long id = submit(code, null);
+        UUID id = submit(code, null);
 
         AnalysisResultDto result = awaitTerminal(id);
 
@@ -191,7 +191,7 @@ class AnalysisWorkerIntegrationTest {
 
         Analysis requeued = analyses.findById(stuck.getId()).orElseThrow();
         assertThat(requeued.getRetryCount()).isEqualTo(1);
-        AnalysisResultDto result = awaitTerminal(stuck.getId());
+        AnalysisResultDto result = awaitTerminal(stuck.getPublicId());
         assertThat(result.status()).as(result.errorMessage()).isEqualTo(AnalysisStatus.DONE);
         assertThat(measurements.findByAnalysisIdOrderByShapeAndN(stuck.getId())).isNotEmpty();
     }
@@ -213,7 +213,7 @@ class AnalysisWorkerIntegrationTest {
 
     // ------------------------------------------------------------------ helpers
 
-    private long submit(String code, String hint) {
+    private UUID submit(String code, String hint) {
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
         headers.add("X-Forwarded-For", "198.51.100." + IP.getAndIncrement());
@@ -221,10 +221,10 @@ class AnalysisWorkerIntegrationTest {
                 "/api/analyses", HttpMethod.POST, new HttpEntity<>(new AnalyzeRequest(code, hint), headers),
                 AnalyzeResponse.class);
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
-        return response.getBody().jobId();
+        return response.getBody().publicId();
     }
 
-    private AnalysisResultDto awaitTerminal(long id) {
+    private AnalysisResultDto awaitTerminal(UUID id) {
         long deadline = System.nanoTime() + Duration.ofSeconds(150).toNanos();
         AnalysisResultDto result;
         do {
