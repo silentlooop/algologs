@@ -1,5 +1,6 @@
 package com.algologs.exception;
 
+import com.algologs.auth.AuthException;
 import com.algologs.dto.ErrorResponse;
 import java.time.Instant;
 import java.util.LinkedHashMap;
@@ -30,7 +31,7 @@ public class GlobalExceptionHandler {
         }
         String message = fieldErrors.isEmpty() ? "Invalid request." : String.join("; ", fieldErrors.values());
         return respond(new ErrorResponse(
-                400, "VALIDATION_FAILED", message, fieldErrors, Instant.now()));
+                400, "VALIDATION_FAILED", message, fieldErrors, null, Instant.now()));
     }
 
     @ExceptionHandler(HttpMessageNotReadableException.class)
@@ -53,6 +54,12 @@ public class GlobalExceptionHandler {
         return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
                 .header(HttpHeaders.RETRY_AFTER, Long.toString(e.getRetryAfterSeconds()))
                 .body(ErrorResponse.of(429, "RATE_LIMITED", e.getMessage()));
+    }
+
+    @ExceptionHandler(AuthException.class)
+    ResponseEntity<ErrorResponse> auth(AuthException e) {
+        return respond(new ErrorResponse(
+                e.getStatus(), e.getCode(), e.getMessage(), null, e.getRemainingAttempts(), Instant.now()));
     }
 
     @ExceptionHandler(QueueFullException.class)

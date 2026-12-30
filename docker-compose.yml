@@ -43,6 +43,11 @@ services:
       REDIS_HOST: redis
       REDIS_PORT: "6379"
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      # Local default only; set a real secret anywhere else.
+      JWT_SECRET: ${JWT_SECRET:-local-dev-jwt-secret-not-for-production}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      EMAIL_FROM: ${EMAIL_FROM:-Algologs <onboarding@resend.dev>}
       CORS_ALLOWED_ORIGINS: http://localhost:5173,http://localhost:4173
     ports:
       - "8080:8080"
