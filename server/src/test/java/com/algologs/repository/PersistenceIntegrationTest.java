@@ -59,7 +59,7 @@ class PersistenceIntegrationTest {
 
     @Test
     void migrationCreatesSchemaWithWidenedMeasuredColumnsAndRetryCount() {
-        assertThat(scalar("select max(version) from flyway_schema_history where success")).isEqualTo("2");
+        assertThat(scalar("select max(version) from flyway_schema_history where success")).isEqualTo("3");
         assertThat(scalar("select character_maximum_length from information_schema.columns "
                 + "where table_name = 'analysis' and column_name = 'algorithm_type_hint'")).isEqualTo("50");
 
