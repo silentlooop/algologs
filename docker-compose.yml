@@ -60,6 +60,7 @@ services:
     command: sh -c "npm ci && npm run dev --workspace client -- --host 0.0.0.0 --port 5173 --strictPort"
     environment:
       VITE_API_BASE_URL: http://localhost:8080
+      VITE_GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
     volumes:
       - ./package.json:/repo/package.json:ro
       - ./package-lock.json:/repo/package-lock.json:ro
