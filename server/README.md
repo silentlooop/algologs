@@ -33,8 +33,12 @@ Every tunable (code size, timeouts, ladder sizes, child JVM limits, rate limits,
 | `DB_URL` / `DB_USERNAME` / `DB_PASSWORD` | `jdbc:postgresql://localhost:5432/algologs`, `algologs`, `algologs` | PostgreSQL |
 | `REDIS_HOST` / `REDIS_PORT` / `REDIS_PASSWORD` | `localhost`, `6379`, empty | Redis |
 | `GEMINI_API_KEY` | empty | Google Gemini key (AI insights are disabled without it) |
+| `JWT_SECRET` | none, required | Signs access tokens (HS256), at least 32 characters |
+| `GOOGLE_CLIENT_ID` | empty | Audience of accepted Google ID tokens |
+| `RESEND_API_KEY` | empty | Sends sign-in codes; without it they are logged |
+| `EMAIL_FROM` | `Algologs <onboarding@resend.dev>` | Sender of the code email |
 | `GEMINI_MODEL` | `gemini-2.5-flash` | Gemini model name |
-| `CORS_ALLOWED_ORIGINS` | Vercel app + localhost | Comma-separated allowed origins (patterns like `https://*.vercel.app` allowed); applies to `/api/**` and `/ws` |
+| `CORS_ALLOWED_ORIGINS` | Vercel app + localhost | Comma-separated allowed origins; applies to `/api/**` and `/ws`. Requests carry cookies, so list exact origins: a wildcard such as `https://*.vercel.app` would let any site on that domain act as a signed-in user |
 | `TRUSTED_PROXY_HOPS` | `1` | Reverse proxies in front of the app whose `X-Forwarded-For` entries are trusted for the client IP (Railway = 1; `0` = use the socket address) |
 | `WORKER_ENABLED` | `true` | Run the background analysis worker and stuck-job recovery in this instance (`false` = API only) |
 
@@ -42,8 +46,16 @@ Every tunable (code size, timeouts, ladder sizes, child JVM limits, rate limits,
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| POST | `/api/analyses` | Body `{ "code": "...", "algorithmTypeHint": "Sorting" \| null }` → `202 { "jobId": 17, "status": "QUEUED", "topic": "/topic/analyses/17" }`. On a result-cache hit (same whitespace-normalized code finished `DONE` in the last 7 days) the existing `jobId` is returned with `status: "DONE"` and nothing is queued. |
-| GET | `/api/analyses/{id}` | Full `AnalysisResultDto` in any status (polling fallback) |
+| POST | `/api/analyses` | Body `{ "code": "...", "algorithmTypeHint": "Sorting" \| null }` → `202 { "publicId": "<uuid>", "status": "QUEUED", "topic": "/topic/analyses/<uuid>" }`. On a result-cache hit (same whitespace-normalized code finished `DONE` in the last 7 days) the existing `publicId` is returned with `status: "DONE"` and nothing is queued. |
+| GET | `/api/analyses/{publicId}` | Full `AnalysisResultDto` in any status (polling fallback) |
+| POST | `/api/auth/otp/request` | `{ email }` → 202 for any address |
+| POST | `/api/auth/otp/verify` | `{ email, code }` → `{ accessToken, expiresIn, user }` and the refresh cookie |
+| POST | `/api/auth/google` | `{ idToken }` → same as verify |
+| POST | `/api/auth/refresh` | Rotates the refresh cookie and returns a new access token |
+| POST | `/api/auth/logout` | Revokes the session → 204 |
+| GET | `/api/me` | The signed-in user (bearer token) |
+| GET | `/api/me/analyses` | `?page=&size=` → the user's analyses, newest first |
+| DELETE | `/api/me/analyses/{publicId}` | 204; 404 if not yours, 409 while queued or running |
 | GET | `/api/health` | `{ "status": "UP", "queueLength": n }` (`-1` if Redis is unreachable) |
 
 Errors use one body shape, `ErrorResponse { status, error, message, fieldErrors?, timestamp }`:
@@ -52,29 +64,37 @@ Errors use one body shape, `ErrorResponse { status, error, message, fieldErrors?
 | --- | --- | --- |
 | 400 | `VALIDATION_FAILED` / `MALFORMED_REQUEST` / `BAD_PARAMETER` | blank code, code over 20 KB (UTF-8 bytes), hint over 50 chars, bad JSON, non-numeric id |
 | 404 | `NOT_FOUND` | unknown analysis id |
-| 429 | `RATE_LIMITED` | more than 5 submissions/min or 50/day from one client IP (`Retry-After` header set; see [Rate limiting](#rate-limiting)) |
+| 429 | `RATE_LIMITED` | over a [rate limit](#rate-limiting) (`Retry-After` header set) |
 | 503 | `QUEUE_FULL` | 200 jobs already queued (`Retry-After: 60`) |
 
 ### Live progress (STOMP)
 
-Connect to `/ws` (SockJS) and subscribe to `/topic/analyses/{id}`. Events are flat JSON objects with a `type`; fields that don't apply are omitted:
+Connect to `/ws` (SockJS) and subscribe to `/topic/analyses/{publicId}`. Events are flat JSON objects with a `type`; fields that don't apply are omitted:
 
 | `type` | Fields |
 | --- | --- |
-| `STATUS` | `jobId`, `status` (e.g. `RUNNING`) |
-| `MEASUREMENT` | `jobId`, `shape`, `n`, `timeMs`, `memoryBytes` |
-| `RESULT` | `jobId`, `status`, `result` (the full `AnalysisResultDto`) |
-| `ERROR` | `jobId`, `status: "FAILED"`, `errorCode`, `errorMessage` |
+| `STATUS` | `publicId`, `status` (e.g. `RUNNING`) |
+| `MEASUREMENT` | `publicId`, `shape`, `n`, `timeMs`, `memoryBytes` |
+| `RESULT` | `publicId`, `status`, `result` (the full `AnalysisResultDto`) |
+| `ERROR` | `publicId`, `status: "FAILED"`, `errorCode`, `errorMessage` |
 
 Only the server publishes; client `SEND`s to `/topic/**` are dropped. The worker publishes through `ProgressPublisher` (`publishStatus`, `publishMeasurement`, `publishResult`, `publishError`).
 
 ### Rate limiting
 
-`POST /api/analyses` is limited per client IP to `algologs.rate-limit.per-minute` (5) and `per-day` (50). The client IP comes from `X-Forwarded-For`, trusting `TRUSTED_PROXY_HOPS` proxies (Railway = 1).
+`POST /api/analyses` is limited under `algologs.rate-limit.*`:
 
-- **Storage:** `RateLimiter` keeps one Bucket4j token bucket per IP (both limits, greedy refill) in Redis under `algologs:ratelimit:<ip>`. It uses Bucket4j's Lettuce compare-and-swap `ProxyManager` (`bucket4j_jdk17-lettuce`). Limits survive restarts and are shared by every server instance on the same Redis.
+| Who | Per minute | Per day | Redis key |
+| --- | --- | --- | --- |
+| Signed in | 20 | 300 | `rl:user:<id>` |
+| Anonymous (`algologs_cid` cookie) | 3 | 30 | `rl:client:<id>` |
+| Any client IP | 60 | — | `rl:ip:<ip>` |
+
+The client IP comes from `X-Forwarded-For`, trusting `TRUSTED_PROXY_HOPS` proxies (Railway = 1). Responses carry `X-RateLimit-Remaining`.
+
+- **Storage:** `RateLimiter` keeps Bucket4j token buckets in Redis through Bucket4j's Lettuce `ProxyManager` (`bucket4j_jdk17-lettuce`), so limits are shared by every instance and survive restarts.
 - **Connection:** `RateLimitBucketStore` opens its own connection from the Lettuce `RedisClient` Spring Boot builds from `spring.data.redis.*` (`REDIS_HOST` / `REDIS_PORT` / `REDIS_PASSWORD`). It connects on first use, so the app starts without Redis. Standalone Redis only.
-- **Expiry:** keys get a TTL (`basedOnTimeForRefillingBucketUpToMax`): an idle key expires about 10 s after its bucket would be full again (at most about a day). Changed limits therefore apply to an IP once its key expires.
+- **Expiry:** keys get a TTL (`basedOnTimeForRefillingBucketUpToMax`): an idle key expires about 10 s after its bucket would be full again (at most about a day). Changed limits therefore apply once a key expires.
 - **Over the limit:** HTTP 429 `RATE_LIMITED` with `Retry-After` (seconds until a token is available).
 - **Redis unavailable (fail open):** if the check fails (no connection, or no reply within 2 s), the request is allowed and a `WARN` is logged (`Rate limit check skipped ...`). Submissions need Redis for the job queue anyway, so they fail there with a 5xx instead of a misleading 429.
 

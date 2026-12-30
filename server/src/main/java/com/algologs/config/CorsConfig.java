@@ -6,8 +6,9 @@ import org.springframework.web.servlet.config.annotation.CorsRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
 /**
- * CORS for the REST API: only {@code algologs.cors.allowed-origins} (Vercel frontend + localhost). Entries may
- * be patterns such as {@code https://*.vercel.app}. The same list guards {@code /ws} (see {@link WebSocketConfig}).
+ * CORS for the REST API: only {@code algologs.cors.allowed-origins} (Vercel frontend + localhost). Keep them
+ * exact: requests carry cookies, so a wildcard over a shared domain would trust every site on it. The same list
+ * guards {@code /ws} (see {@link WebSocketConfig}).
  */
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties(AnalysisProperties.class) // also available in @WebMvcTest slices

@@ -24,13 +24,13 @@ AnalysisWorker (background thread, BRPOP loop) ◀───────┘
   → classify → join LLM → verify → speedup → save (DONE) → WebSocket RESULT
 ```
 
-1. **Submit.** The client `POST`s `/api/analyses` with `{ code, algorithmTypeHint }`. The server validates it (≤ 20 KB), applies the per-IP rate limit (Redis-backed Bucket4j, shared across instances), and checks the result cache (same whitespace-normalized SHA-256 finished `DONE` within 7 days → that job id is returned immediately). Otherwise it stores the job as `QUEUED` and pushes its id onto a bounded Redis list. Response: `202 { jobId, status, topic }`. The client navigates to `/results/:jobId` at once.
+1. **Submit.** The client `POST`s `/api/analyses` with `{ code, algorithmTypeHint }`. The server validates it (≤ 20 KB), applies the rate limit (Redis-backed Bucket4j, shared across instances), and checks the result cache (same whitespace-normalized SHA-256 finished `DONE` for the same owner within 7 days → that analysis is returned immediately). Otherwise it stores the job as `QUEUED` and pushes its id onto a bounded Redis list. Response: `202 { publicId, status, topic }`. The client navigates to `/results/:publicId` at once.
 2. **Run.** `AnalysisWorker` (one loop by default, so measurements don't compete for CPU) `BRPOP`s the id. `CodeRunner` runs the `CodeGuard` static check, compiles with `javac` in a fresh temp dir and starts a **child JVM** (`-Xmx256m -Xss16m -XX:+UseSerialGC`) with the standalone `Harness`. User code never runs inside the server JVM.
 3. **Measure.** The Harness finds `solve` by reflection, generates inputs for its parameter types in three shapes (`SORTED`, `RANDOM`, `REVERSED`), and walks an adaptive size ladder (n = 16, 32, … 131,072; stops when the median exceeds 300 ms). Per size: fresh input copies, 3 warm-up calls, auto-batching below 2 ms, 5 timed runs → median time (`System.nanoTime`) and median allocated bytes (`ThreadMXBean.getThreadAllocatedBytes`, minus a no-op baseline). Each result is printed as an NDJSON line.
-4. **Stream.** The worker reads stdout line by line, saves every measurement and publishes it on STOMP topic `/topic/analyses/{id}` immediately, so the chart fills in live.
+4. **Stream.** The worker reads stdout line by line, saves every measurement and publishes it on STOMP topic `/topic/analyses/{publicId}` immediately, so the chart fills in live.
 5. **LLM in parallel.** As soon as the Harness reports the parameter types, a single structured-output Gemini call (LangChain4j, temperature 0.1, JSON schema → `LlmInsight` record) starts on its own executor. It is joined after measurement, with a 20 s timeout. Failure or timeout → `llmAvailable: false`; the analysis still completes.
 6. **Classify, verify, finish.** `ComplexityClassifier` fits each curve (see below), `LlmVerifier` compares the measured average/worst with the LLM's expected values (mismatches listed), `SpeedupCalculator` computes the speedup at n = 1,000. The job is saved `DONE` and a `RESULT` event carries the full result. Errors save `FAILED` with an `errorCode` and publish `ERROR`.
-7. **Results page.** `/results/:jobId` loads by `GET` + STOMP (SockJS), polls while the socket is down, and survives refresh and sharing. It shows the measured best/average/worst and space with the LLM's expected values, live time and memory charts, the optimization hint and speedup, and a report table exportable as JSON or PDF.
+7. **Results page.** `/results/:publicId` loads by `GET` + STOMP (SockJS), polls while the socket is down, and survives refresh and sharing. It shows the measured best/average/worst and space with the LLM's expected values, live time and memory charts, the optimization hint and speedup, and a report table exportable as JSON or PDF.
 
 ### Classification
 
@@ -61,7 +61,7 @@ All limits live in [`server/src/main/resources/application.yml`](server/src/main
 | Size ladder | n = 16 → 131,072, doubling |
 | Warm-up / timed runs | 3 / 5 |
 | LLM timeout | 20 s |
-| Rate limit | 5 analyses/min and 50/day per IP → HTTP 429 |
+| Rate limit | signed in: 20/min, 300/day. Anonymous: 3/min, 30/day. Any IP: 60/min → HTTP 429 |
 | Max queue length | 200 → HTTP 503 |
 | Worker concurrency | 1 |
 | Stuck-job recovery | every 2 min, `RUNNING` > 3 min → `QUEUED` (max 2 retries) |
@@ -82,8 +82,27 @@ Defense in depth, **not a complete sandbox**. Do not expose a public instance wi
 2. **`CodeGuard` static check** rejects code that references `java.net`, `java.nio.file`, `java.io.File`, `FileInputStream`, `FileOutputStream`, `ProcessBuilder`, `Runtime`, `System.exit`, `Thread`, `ExecutorService`, `java.lang.reflect`, `ClassLoader`, `Unsafe`, `sun.`, `jdk.internal` (`FORBIDDEN_API`). It is a regex check on source text: it can be bypassed by sufficiently creative code and is **not** a complete sandbox. It raises the bar; the other layers limit the damage.
 3. **Runner environment:** the Docker image runs as a non-root user; each job gets a fresh temp dir (always deleted) and the child gets a minimal environment, so no secrets (`GEMINI_API_KEY`, DB password) are passed to user code.
 4. **Input handling:** JPA prepared statements only; Bean Validation on the request (`@NotBlank`, size limits); a bounded queue (200 → HTTP 503).
-5. **Rate limiting:** 5 submissions/min and 50/day per client IP (HTTP 429 with `Retry-After`). Bucket4j token buckets live in Redis (`algologs:ratelimit:<ip>`), so limits are shared by every server instance and survive restarts. The client IP comes from `X-Forwarded-For`, trusting only `TRUSTED_PROXY_HOPS` proxies. If Redis cannot be reached the check **fails open** (request allowed, `WARN` logged); submissions then fail at the queue instead of with a misleading 429. Details in [`server/README.md`](server/README.md#rate-limiting).
+5. **Rate limiting:** per account when signed in, otherwise per anonymous browser cookie, plus a cap per client IP (HTTP 429 with `Retry-After`). A client that drops the cookie is only held to the IP cap. Bucket4j token buckets live in Redis, so limits are shared by every server instance. The client IP comes from `X-Forwarded-For`, trusting only `TRUSTED_PROXY_HOPS` proxies. If Redis cannot be reached the check **fails open**. Details in [`server/README.md`](server/README.md#rate-limiting).
 6. **CORS** allows only the configured frontend origins (Vercel app + localhost by default) for `/api/**` and `/ws`.
+
+## Sign-in
+
+Signing in is optional. It adds a history at `/history` and higher rate limits.
+
+- **Two ways in:** Google (the server verifies the ID token's signature, audience, expiry and `email_verified`) or a 6-digit code sent by email. Both lead to the same account when the email matches.
+- **Email codes** are stored hashed in Redis: 10 minutes, single use, 5 wrong attempts. One request a minute and 5 an hour per email, 20 an hour per IP.
+- **Access token:** HS256 JWT, 15 minutes, held in memory only.
+- **Refresh token:** 30 days, in the `algologs_rt` cookie (`HttpOnly; Secure; SameSite=None; Path=/api/auth`), stored hashed. Every refresh replaces it; using an old one again revokes the whole session.
+- **Anonymous cookie:** `algologs_cid` (1 year) identifies a browser for rate limiting.
+- **CSRF:** refresh and logout require `X-Requested-With: algologs` and an allowed `Origin`. Everything else authenticates by bearer token.
+- **Results are shared by link:** anyone with `/results/:publicId` can read an analysis, without seeing who ran it. Only the owner can delete it.
+- **Cross-site cookies:** with the client on Vercel and the API on another domain, browsers that block third-party cookies (Safari by default) will not keep users signed in across a reload. Serving both under one domain fixes that.
+
+### Setting it up
+
+1. Set `JWT_SECRET` (at least 32 characters; the server does not start without it).
+2. Google: create an OAuth client ID of type "Web application", add the frontend origins as authorized JavaScript origins, and set it as `GOOGLE_CLIENT_ID` (server) and `VITE_GOOGLE_CLIENT_ID` (client).
+3. Email: set `RESEND_API_KEY` and an `EMAIL_FROM` address on a domain verified in Resend. Without a key, codes are printed in the server log, so always set it in production.
 
 For a hostile multi-tenant deployment, also run the worker in its own container with no network access, a read-only filesystem and CPU/memory cgroup limits (or gVisor/Firecracker).
 
@@ -101,17 +120,21 @@ docker compose up --build
 | API | http://localhost:8080 (`GET /api/health`) |
 | PostgreSQL / Redis | `localhost:5432` / `localhost:6379` |
 
-To enable AI insights, set `GEMINI_API_KEY` in your shell or in a root `.env` file (git-ignored, never commit it) before `docker compose up`. Without a key everything works and results show "AI insights unavailable" (`llmAvailable: false`).
+Copy `.env.example` to `.env` (git-ignored) to configure sign-in and AI insights. Without `RESEND_API_KEY`, read your sign-in code with `docker compose logs app`. To enable AI insights, set `GEMINI_API_KEY`. Without a key everything works and results show "AI insights unavailable" (`llmAvailable: false`).
 
 ### Environment variables
 
 | Variable | Where | Purpose |
 | --- | --- | --- |
+| `JWT_SECRET` | server | Required. Signs access tokens, at least 32 characters |
+| `GOOGLE_CLIENT_ID` | server | Google OAuth client ID; empty disables Google sign-in |
+| `RESEND_API_KEY`, `EMAIL_FROM` | server | Sends sign-in codes; without a key they are logged |
+| `VITE_GOOGLE_CLIENT_ID` | client (build time) | Same client ID; empty hides the Google button |
 | `GEMINI_API_KEY` | server | Google Gemini API key; empty disables AI insights |
 | `GEMINI_MODEL` | server | Gemini model (default `gemini-2.5-flash`) |
 | `DB_URL`, `DB_USERNAME`, `DB_PASSWORD` | server | PostgreSQL connection |
 | `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD` | server | Redis connection |
-| `CORS_ALLOWED_ORIGINS` | server | Comma-separated allowed frontend origins (patterns allowed) |
+| `CORS_ALLOWED_ORIGINS` | server | Comma-separated allowed frontend origins; use exact ones, since requests carry cookies |
 | `TRUSTED_PROXY_HOPS` | server | Proxies whose `X-Forwarded-For` is trusted for the client IP (default 1) |
 | `WORKER_ENABLED` | server | `false` = API only, no job processing |
 | `PORT` | server | HTTP port (default 8080) |
@@ -123,7 +146,7 @@ Every `algologs.*` limit can also be overridden by env var (e.g. `ALGOLOGS_QUEUE
 
 ```bash
 docker compose up postgres redis          # dependencies
-cd server && ./mvnw spring-boot:run       # API + worker on :8080 (JDK 21)
+cd server && JWT_SECRET=local-dev-jwt-secret-not-for-production ./mvnw spring-boot:run   # :8080, JDK 21
 npm install && npm run dev                # client on :5173 (from the repo root)
 ```
 
@@ -139,7 +162,7 @@ End-to-end, against a running stack (`docker compose up --build`):
 ```bash
 scripts/e2e.sh                  # API: the four examples below (needs curl + jq)
 cd scripts/e2e-browser && npm install && npx playwright install chromium && node run.mjs
-                                # browser: live chart, refresh, JSON/PDF export
+                                # browser: live chart, refresh, export, sign-in, history
 ```
 
 CI (`.github/workflows/ci.yml`) runs the server tests, the client build, and an **End-to-end** job that starts `docker compose`, runs both scripts and uploads the results JSON, screenshots and exported PDF as the `e2e-results` artifact. The results table is also written to the job summary.
@@ -180,4 +203,4 @@ Bytes per element grow by exactly 4 per doubling, i.e. the total is ≈ 4·n·lo
 
 **Infinite loop.** The harness splits its budget across the three shapes; a watchdog reports a `solve` call that outlives its shape's share (~28 s for the first shape) as `TIMEOUT`, and the server hard-kills the child JVM at 90 s regardless.
 
-**Frontend** (browser check, same runs): submitting from the editor navigates to `/results/:jobId` immediately; the time chart filled in point by point from 39 STOMP `MEASUREMENT` frames before the `RESULT` frame arrived; after a reload `/results/:jobId` showed the same report table and all 51 chart points; **JSON** export downloaded `algologs-analysis-<id>.json` with the full result; **PDF** export rendered the printable report and opened the print dialog (CI saves it as a PDF artifact). With no Gemini key the page shows "AI insights unavailable" and `—` for expected/optimized values.
+**Frontend** (browser check, same runs): submitting from the editor navigates to `/results/:publicId` immediately; the time chart filled in point by point from 39 STOMP `MEASUREMENT` frames before the `RESULT` frame arrived; after a reload the results page showed the same report table and all 51 chart points; **JSON** export downloaded `algologs-analysis-<id>.json` with the full result; **PDF** export rendered the printable report and opened the print dialog (CI saves it as a PDF artifact). With no Gemini key the page shows "AI insights unavailable" and `—` for expected/optimized values.
