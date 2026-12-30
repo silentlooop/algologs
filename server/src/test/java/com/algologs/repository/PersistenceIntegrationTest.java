@@ -147,10 +147,10 @@ class PersistenceIntegrationTest {
         save(analysis("e".repeat(64), AnalysisStatus.DONE), now);                       // other hash
 
         Instant cutoff = now.minus(Duration.ofDays(7));
-        assertThat(analyses.findLatestDoneByCodeHashCreatedAfter(hash, cutoff))
+        assertThat(analyses.findLatestDoneByCodeHashCreatedAfter(hash, null, cutoff))
                 .get().extracting(Analysis::getId).isEqualTo(latest.getId());
-        assertThat(analyses.findLatestDoneByCodeHashCreatedAfter(hash, now.minus(Duration.ofMinutes(30)))).isEmpty();
-        assertThat(analyses.findLatestDoneByCodeHashCreatedAfter("f".repeat(64), cutoff)).isEmpty();
+        assertThat(analyses.findLatestDoneByCodeHashCreatedAfter(hash, null, now.minus(Duration.ofMinutes(30)))).isEmpty();
+        assertThat(analyses.findLatestDoneByCodeHashCreatedAfter("f".repeat(64), null, cutoff)).isEmpty();
         assertThat(older.getId()).isLessThan(latest.getId());
     }
 
@@ -227,7 +227,7 @@ class PersistenceIntegrationTest {
 
         AnalysisResultDto dto = assembler.toDto(analyses.findById(a.getId()).orElseThrow());
 
-        assertThat(dto.jobId()).isEqualTo(a.getId());
+        assertThat(dto.publicId()).isEqualTo(a.getPublicId());
         assertThat(dto.llmAvailable()).isTrue();
         assertThat(dto.algorithmName()).isEqualTo("Bubble Sort");
         assertThat(dto.expected().best()).isEqualTo("O(n²)");

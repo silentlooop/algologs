@@ -1,8 +1,8 @@
 package com.algologs.controller;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -10,6 +10,7 @@ import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.cookie;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -22,11 +23,16 @@ import com.algologs.exception.AnalysisNotFoundException;
 import com.algologs.exception.QueueFullException;
 import com.algologs.exception.RateLimitExceededException;
 import com.algologs.service.AnalysisService;
+import com.algologs.service.AnalysisService.Caller;
+import com.algologs.service.AnalysisService.Submission;
+import jakarta.servlet.http.Cookie;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
@@ -52,6 +58,23 @@ class AnalysisControllerTest {
     @MockitoBean
     AnalysisService service;
 
+    static final UUID ID = UUID.fromString("00000000-0000-0000-0000-000000000017");
+
+    private static Submission queued(UUID id) {
+        return new Submission(AnalyzeResponse.of(id, AnalysisStatus.QUEUED), 2);
+    }
+
+    @Test
+    void existingClientCookieIsReused() throws Exception {
+        when(service.submit(any(), any())).thenReturn(queued(ID));
+        mvc.perform(post("/api/analyses")
+                        .cookie(new Cookie("algologs_cid", ID.toString()))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(new AnalyzeRequest(CODE, null))))
+                .andExpect(cookie().doesNotExist("algologs_cid"));
+        verify(service).submit(any(), eq(new Caller(null, ID.toString(), "127.0.0.1")));
+    }
+
     private ResultActions postBody(Object body) throws Exception {
         return mvc.perform(post("/api/analyses")
                 .contentType(MediaType.APPLICATION_JSON)
@@ -60,21 +83,28 @@ class AnalysisControllerTest {
 
     @Test
     void submitReturns202WithJobIdStatusAndTopic() throws Exception {
-        when(service.submit(any(), anyString())).thenReturn(AnalyzeResponse.of(17, AnalysisStatus.QUEUED));
+        when(service.submit(any(), any())).thenReturn(queued(ID));
 
         postBody(new AnalyzeRequest(CODE, "Sorting"))
                 .andExpect(status().isAccepted())
-                .andExpect(header().string("Location", "/api/analyses/17"))
-                .andExpect(jsonPath("$.jobId").value(17))
+                .andExpect(header().string("Location", "/api/analyses/" + ID))
+                .andExpect(jsonPath("$.publicId").value(ID.toString()))
+                .andExpect(header().string("X-RateLimit-Remaining", "2"))
+                .andExpect(cookie().httpOnly("algologs_cid", true))
+                .andExpect(cookie().secure("algologs_cid", true))
                 .andExpect(jsonPath("$.status").value("QUEUED"))
-                .andExpect(jsonPath("$.topic").value("/topic/analyses/17"));
+                .andExpect(jsonPath("$.topic").value("/topic/analyses/" + ID));
 
-        verify(service).submit(eq(new AnalyzeRequest(CODE, "Sorting")), eq("127.0.0.1"));
+        ArgumentCaptor<Caller> caller = ArgumentCaptor.forClass(Caller.class);
+        verify(service).submit(eq(new AnalyzeRequest(CODE, "Sorting")), caller.capture());
+        assertThat(caller.getValue().ip()).isEqualTo("127.0.0.1");
+        assertThat(caller.getValue().userId()).isNull();
+        assertThat(caller.getValue().clientId()).isNotBlank();
     }
 
     @Test
     void submitAcceptsNullHint() throws Exception {
-        when(service.submit(any(), anyString())).thenReturn(AnalyzeResponse.of(1, AnalysisStatus.QUEUED));
+        when(service.submit(any(), any())).thenReturn(queued(ID));
         mvc.perform(post("/api/analyses")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"code\":\"class X{}\",\"algorithmTypeHint\":null}"))
@@ -83,13 +113,15 @@ class AnalysisControllerTest {
 
     @Test
     void submitUsesForwardedClientIp() throws Exception {
-        when(service.submit(any(), anyString())).thenReturn(AnalyzeResponse.of(1, AnalysisStatus.QUEUED));
+        when(service.submit(any(), any())).thenReturn(queued(ID));
         mvc.perform(post("/api/analyses")
                         .header("X-Forwarded-For", "6.6.6.6, 203.0.113.9")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(json.writeValueAsString(new AnalyzeRequest(CODE, null))))
                 .andExpect(status().isAccepted());
-        verify(service).submit(any(), eq("203.0.113.9"));
+        ArgumentCaptor<Caller> caller = ArgumentCaptor.forClass(Caller.class);
+        verify(service).submit(any(), caller.capture());
+        assertThat(caller.getValue().ip()).isEqualTo("203.0.113.9");
     }
 
     @Test
@@ -100,7 +132,7 @@ class AnalysisControllerTest {
                 .andExpect(jsonPath("$.error").value("VALIDATION_FAILED"))
                 .andExpect(jsonPath("$.fieldErrors.code").value("code must not be empty"))
                 .andExpect(jsonPath("$.message").value("code must not be empty"));
-        verify(service, never()).submit(any(), anyString());
+        verify(service, never()).submit(any(), any());
     }
 
     @Test
@@ -115,12 +147,12 @@ class AnalysisControllerTest {
         postBody(new AnalyzeRequest("x".repeat(20 * 1024 + 1), null))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.fieldErrors.code").value("code must be at most 20480 bytes"));
-        verify(service, never()).submit(any(), anyString());
+        verify(service, never()).submit(any(), any());
     }
 
     @Test
     void codeOfExactly20KbIsAccepted() throws Exception {
-        when(service.submit(any(), anyString())).thenReturn(AnalyzeResponse.of(1, AnalysisStatus.QUEUED));
+        when(service.submit(any(), any())).thenReturn(queued(ID));
         postBody(new AnalyzeRequest("x".repeat(20 * 1024), null)).andExpect(status().isAccepted());
     }
 
@@ -146,7 +178,7 @@ class AnalysisControllerTest {
 
     @Test
     void rateLimitedIs429WithRetryAfter() throws Exception {
-        when(service.submit(any(), anyString()))
+        when(service.submit(any(), any()))
                 .thenThrow(new RateLimitExceededException("Rate limit exceeded: slow down.", 42));
         postBody(new AnalyzeRequest(CODE, null))
                 .andExpect(status().isTooManyRequests())
@@ -158,7 +190,7 @@ class AnalysisControllerTest {
 
     @Test
     void queueFullIs503() throws Exception {
-        when(service.submit(any(), anyString())).thenThrow(new QueueFullException(200));
+        when(service.submit(any(), any())).thenThrow(new QueueFullException(200));
         postBody(new AnalyzeRequest(CODE, null))
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(jsonPath("$.status").value(503))
@@ -168,13 +200,13 @@ class AnalysisControllerTest {
 
     @Test
     void getReturnsResultDto() throws Exception {
-        when(service.getResult(17)).thenReturn(new AnalysisResultDto(
-                17L, AnalysisStatus.RUNNING, null, null, null, null, null, null, null, null, false, false, null,
+        when(service.getResult(ID)).thenReturn(new AnalysisResultDto(
+                ID, AnalysisStatus.RUNNING, null, null, null, null, null, null, null, null, false, false, null,
                 List.of(), null, null, List.of(), List.of(), Instant.parse("2026-12-14T10:00:00Z"), null));
 
-        mvc.perform(get("/api/analyses/17"))
+        mvc.perform(get("/api/analyses/" + ID))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.jobId").value(17))
+                .andExpect(jsonPath("$.publicId").value(ID.toString()))
                 .andExpect(jsonPath("$.status").value("RUNNING"))
                 .andExpect(jsonPath("$.createdAt").value("2026-12-14T10:00:00Z"))
                 .andExpect(jsonPath("$.timeCurve").isArray());
@@ -182,11 +214,11 @@ class AnalysisControllerTest {
 
     @Test
     void getUnknownIdIs404() throws Exception {
-        when(service.getResult(99)).thenThrow(new AnalysisNotFoundException(99));
-        mvc.perform(get("/api/analyses/99"))
+        when(service.getResult(ID)).thenThrow(new AnalysisNotFoundException(ID));
+        mvc.perform(get("/api/analyses/" + ID))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.status").value(404))
-                .andExpect(jsonPath("$.message").value("Analysis 99 not found."));
+                .andExpect(jsonPath("$.message").value("Analysis " + ID + " not found."));
     }
 
     @Test
@@ -196,7 +228,7 @@ class AnalysisControllerTest {
 
     @Test
     void wrongMethodIs405() throws Exception {
-        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete("/api/analyses/1"))
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete("/api/analyses/" + ID))
                 .andExpect(status().isMethodNotAllowed())
                 .andExpect(jsonPath("$.status").value(405));
     }

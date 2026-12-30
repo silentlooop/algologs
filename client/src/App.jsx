@@ -4,6 +4,8 @@ import Footer from './components/Footer';
 import LandingPage from './pages/LandingPage';
 import AnalyzePage from './pages/AnalyzePage';
 import ResultsPage from './pages/ResultsPage';
+import HistoryPage from './pages/HistoryPage';
+
 function Layout() {
   const { pathname } = useLocation();
   const isLanding = pathname === '/';
@@ -25,7 +27,8 @@ export default function App() {
       <Route element={<Layout />}>
         <Route index element={<LandingPage />} />
         <Route path="analyze" element={<AnalyzePage />} />
-        <Route path="results/:jobId" element={<ResultsPage />} />
+        <Route path="results/:publicId" element={<ResultsPage />} />
+        <Route path="history" element={<HistoryPage />} />
         <Route path="results" element={<Navigate to="/" replace />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>

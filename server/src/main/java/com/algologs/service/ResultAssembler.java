@@ -94,7 +94,7 @@ public class ResultAssembler {
                 .toList();
 
         return new AnalysisResultDto(
-                analysis.getId(),
+                analysis.getPublicId(),
                 analysis.getStatus(),
                 analysis.getErrorCode(),
                 analysis.getErrorMessage(),

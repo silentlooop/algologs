@@ -47,8 +47,8 @@ class AnalysisPropertiesTest {
         assertThat(props.llm().temperature()).isEqualTo(0.1);
         assertThat(props.llm().model()).isNotBlank();
 
-        assertThat(props.rateLimit().perMinute()).isEqualTo(5);
-        assertThat(props.rateLimit().perDay()).isEqualTo(50);
+        assertThat(props.rateLimit().anonPerMinute()).isEqualTo(3);
+        assertThat(props.rateLimit().userPerMinute()).isEqualTo(20);
         assertThat(props.rateLimit().trustedProxyHops()).isEqualTo(1);
         assertThat(props.queue().maxLength()).isEqualTo(200);
         assertThat(props.queue().key()).isNotBlank();

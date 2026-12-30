@@ -7,7 +7,6 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import com.algologs.config.AnalysisProperties;
-import com.algologs.config.RateLimitConfig;
 import com.algologs.exception.RateLimitExceededException;
 import com.algologs.service.RateLimitBucketStore;
 import com.algologs.service.RateLimiter;
@@ -53,85 +52,57 @@ class RateLimiterRedisIntegrationTest {
     }
 
     @Test
-    void sixthRequestWithinAMinuteIsRejectedWithRetryAfter() {
-        RateLimiter limiter = newInstance(5, 50);
-        for (int i = 0; i < 5; i++) {
-            limiter.consume("1.2.3.4");
-        }
-        assertThatThrownBy(() -> limiter.consume("1.2.3.4"))
-                .isInstanceOfSatisfying(RateLimitExceededException.class, e -> {
-                    assertThat(e.getRetryAfterSeconds()).isBetween(1L, 60L);
-                    assertThat(e.getMessage()).contains("5 analyses per minute and 50 per day");
-                });
-    }
-
-    @Test
-    void twoInstancesShareTheSameBuckets() {
-        RateLimiter first = newInstance(5, 50);
-        RateLimiter second = newInstance(5, 50);
+    void anonymousClientsAreLimitedPerCookie() {
+        RateLimiter limiter = newInstance(20, 3, 60);
         for (int i = 0; i < 3; i++) {
-            first.consume("1.2.3.4");
+            limiter.consume(null, "a", "1.1.1.1");
         }
-        second.consume("1.2.3.4");
-        second.consume("1.2.3.4");
-
-        assertThatThrownBy(() -> first.consume("1.2.3.4")).isInstanceOf(RateLimitExceededException.class);
-        assertThatThrownBy(() -> second.consume("1.2.3.4")).isInstanceOf(RateLimitExceededException.class);
+        assertThatThrownBy(() -> limiter.consume(null, "a", "1.1.1.1"))
+                .isInstanceOfSatisfying(RateLimitExceededException.class,
+                        e -> assertThat(e.getRetryAfterSeconds()).isBetween(1L, 60L));
+        assertThatCode(() -> limiter.consume(null, "b", "1.1.1.1")).doesNotThrowAnyException();
     }
 
     @Test
-    void limitsSurviveARestart() {
-        RateLimiter before = newInstance(2, 50);
-        before.consume("1.2.3.4");
-        before.consume("1.2.3.4");
-        stores.forEach(RateLimitBucketStore::close); // "shut down" the first instance
+    void aUserSharesOneBucketAcrossIpsAndInstances() {
+        RateLimiter first = newInstance(3, 1, 60);
+        RateLimiter second = newInstance(3, 1, 60);
+        first.consume(7L, null, "1.1.1.1");
+        second.consume(7L, null, "2.2.2.2");
+        assertThat(first.consume(7L, null, "3.3.3.3")).isZero();
 
-        RateLimiter after = newInstance(2, 50);
-        assertThatThrownBy(() -> after.consume("1.2.3.4")).isInstanceOf(RateLimitExceededException.class);
+        assertThatThrownBy(() -> second.consume(7L, null, "4.4.4.4")).isInstanceOf(RateLimitExceededException.class);
     }
 
     @Test
-    void differentIpsAreIndependent() {
-        RateLimiter limiter = newInstance(1, 50);
-        limiter.consume("1.1.1.1");
-        assertThatCode(() -> limiter.consume("2.2.2.2")).doesNotThrowAnyException();
-        assertThatCode(() -> limiter.consume("2001:db8::1")).doesNotThrowAnyException();
-        assertThatThrownBy(() -> limiter.consume("1.1.1.1")).isInstanceOf(RateLimitExceededException.class);
-    }
-
-    @Test
-    void dailyLimitAppliesEvenWhenMinuteLimitHasRoom() {
-        RateLimiter limiter = newInstance(100, 3);
-        for (int i = 0; i < 3; i++) {
-            limiter.consume("1.1.1.1");
-        }
-        assertThatThrownBy(() -> limiter.consume("1.1.1.1"))
-                .isInstanceOfSatisfying(RateLimitExceededException.class, e ->
-                        assertThat(e.getRetryAfterSeconds()).isGreaterThan(60));
+    void theIpCapAppliesAcrossClientIds() {
+        RateLimiter limiter = newInstance(20, 3, 2);
+        limiter.consume(null, "a", "1.1.1.1");
+        limiter.consume(null, "b", "1.1.1.1");
+        assertThatThrownBy(() -> limiter.consume(null, "c", "1.1.1.1")).isInstanceOf(RateLimitExceededException.class);
+        assertThatCode(() -> limiter.consume(null, "c", "2001:db8::1")).doesNotThrowAnyException();
     }
 
     @Test
     void bucketKeysAreNamespacedAndExpire() {
-        RateLimiter limiter = newInstance(5, 50);
-        limiter.consume("1.2.3.4");
+        newInstance(20, 3, 60).consume(null, "a", "1.2.3.4");
 
-        assertThat(redis.keys("*")).containsExactly("algologs:ratelimit:1.2.3.4");
-        long ttl = redis.pttl("algologs:ratelimit:1.2.3.4");
-        // One of 50 daily tokens refills in ~28.8 min; the key lives that long plus a few seconds, never forever.
-        assertThat(ttl).isPositive().isLessThanOrEqualTo(Duration.ofDays(1).plusMinutes(1).toMillis());
+        assertThat(redis.keys("*")).containsExactlyInAnyOrder("rl:client:a", "rl:ip:1.2.3.4");
+        assertThat(redis.pttl("rl:client:a")).isPositive()
+                .isLessThanOrEqualTo(Duration.ofDays(1).plusMinutes(1).toMillis());
     }
 
     @Test
     void failsOpenWhenRedisGoesAwayAfterConnecting() {
         try (RedisContainer doomed = new RedisContainer(DockerImageName.parse("redis:7-alpine"))) {
             doomed.start();
-            RateLimiter limiter = newInstance(newClient(doomed), 1, 50);
-            limiter.consume("1.2.3.4");
-            assertThatThrownBy(() -> limiter.consume("1.2.3.4")).isInstanceOf(RateLimitExceededException.class);
+            RateLimiter limiter = newInstance(newClient(doomed), 20, 1, 60);
+            limiter.consume(null, "c", "1.2.3.4");
+            assertThatThrownBy(() -> limiter.consume(null, "c", "1.2.3.4")).isInstanceOf(RateLimitExceededException.class);
 
             doomed.stop();
             long start = System.nanoTime();
-            assertThatCode(() -> limiter.consume("1.2.3.4")).doesNotThrowAnyException();
+            assertThatCode(() -> limiter.consume(null, "c", "1.2.3.4")).doesNotThrowAnyException();
             assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(10));
         }
     }
@@ -142,15 +113,17 @@ class RateLimiterRedisIntegrationTest {
         return client;
     }
 
-    private RateLimiter newInstance(int perMinute, int perDay) {
-        return newInstance(newClient(REDIS), perMinute, perDay);
+    /** Daily limits are kept high enough that only the per-minute ones matter. */
+    private RateLimiter newInstance(int userPerMinute, int anonPerMinute, int ipPerMinute) {
+        return newInstance(newClient(REDIS), userPerMinute, anonPerMinute, ipPerMinute);
     }
 
-    private RateLimiter newInstance(RedisClient client, int perMinute, int perDay) {
+    private RateLimiter newInstance(RedisClient client, int userPerMinute, int anonPerMinute, int ipPerMinute) {
         AnalysisProperties props = mock(AnalysisProperties.class);
-        when(props.rateLimit()).thenReturn(new AnalysisProperties.RateLimit(perMinute, perDay, 1));
+        when(props.rateLimit()).thenReturn(
+                new AnalysisProperties.RateLimit(userPerMinute, 300, anonPerMinute, 30, ipPerMinute, 1));
         RateLimitBucketStore store = new RateLimitBucketStore(() -> client);
         stores.add(store);
-        return new RateLimiter(store, new RateLimitConfig().analysisRateLimit(props), props);
+        return new RateLimiter(store, props);
     }
 }

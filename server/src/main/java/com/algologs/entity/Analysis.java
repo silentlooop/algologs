@@ -10,6 +10,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.Table;
 import java.time.Instant;
+import java.util.UUID;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
@@ -28,6 +29,18 @@ public class Analysis {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
+
+    /** The id used in URLs and topics: unguessable, unlike {@code id}. */
+    @Column(name = "public_id", nullable = false, updatable = false)
+    private UUID publicId = UUID.randomUUID();
+
+    /** Null for anonymous submissions. */
+    @Column(name = "user_id")
+    private Long userId;
+
+    /** Anonymous client cookie; null when signed in. */
+    @Column(name = "client_id", length = 64)
+    private String clientId;
 
     @Column(name = "code", nullable = false, columnDefinition = "text")
     private String code;
@@ -126,6 +139,23 @@ public class Analysis {
 
     public Long getId() {
         return id;
+    }
+
+    public UUID getPublicId() {
+        return publicId;
+    }
+
+    public Long getUserId() {
+        return userId;
+    }
+
+    public String getClientId() {
+        return clientId;
+    }
+
+    public void setOwner(Long userId, String clientId) {
+        this.userId = userId;
+        this.clientId = clientId;
     }
 
     public String getCode() {

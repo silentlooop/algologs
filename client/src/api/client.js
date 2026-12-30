@@ -1,80 +1,29 @@
-// Real backend client: REST for submit / fetch, STOMP over SockJS for live progress.
+// REST calls (all through apiClient) and the real STOMP-over-SockJS subscription for live progress.
 import { Client } from '@stomp/stompjs';
 import SockJS from 'sockjs-client/dist/sockjs';
+import { API_BASE_URL, ApiError, apiRequest, applyAuthResponse, clearSession } from './apiClient';
 
-export const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
+export { API_BASE_URL, ApiError };
 
-export class ApiError extends Error {
-  constructor(message, status, body) {
-    super(message);
-    this.name = 'ApiError';
-    this.status = status;
-    this.body = body;
-  }
-}
+// ---------------------------------------------------------------------------------------------
+// Analyses
+// ---------------------------------------------------------------------------------------------
 
-async function request(path, options = {}) {
-  let response;
-  try {
-    response = await fetch(`${API_BASE_URL}${path}`, {
-      ...options,
-      headers: { Accept: 'application/json', ...(options.body ? { 'Content-Type': 'application/json' } : {}), ...options.headers },
-    });
-  } catch {
-    throw new ApiError('Could not reach the analysis server. Check your connection and try again.', 0, null);
-  }
-
-  const text = await response.text();
-  let body = null;
-  if (text) {
-    try {
-      body = JSON.parse(text);
-    } catch {
-      body = null;
-    }
-  }
-
-  if (!response.ok) {
-    throw new ApiError(describeHttpError(response.status, body), response.status, body);
-  }
-  return body;
-}
-
-function describeHttpError(status, body) {
-  const serverMessage = body?.message || body?.errorMessage || body?.error;
-  if (status === 429) {
-    return serverMessage || 'You have hit the analysis rate limit (5 per minute, 50 per day). Please wait a moment and try again.';
-  }
-  if (status === 503) {
-    return serverMessage || 'The analysis queue is full right now. Please try again in a minute.';
-  }
-  if (status === 404) {
-    return serverMessage || 'Analysis not found.';
-  }
-  if (status === 400 || status === 413) {
-    return serverMessage || 'The submitted code was rejected. Make sure it is not empty and under 20 KB.';
-  }
-  return serverMessage || `The server responded with an error (${status}).`;
-}
-
-/** POST /api/analyses → { jobId, status, topic } */
+/** POST /api/analyses → { publicId, status, topic } */
 export function createAnalysis({ code, algorithmTypeHint }) {
-  return request('/api/analyses', {
-    method: 'POST',
-    body: JSON.stringify({ code, algorithmTypeHint }),
-  });
+  return apiRequest('/api/analyses', { method: 'POST', body: { code, algorithmTypeHint } });
 }
 
-/** GET /api/analyses/{id} → AnalysisResultDto */
-export function getAnalysis(jobId) {
-  return request(`/api/analyses/${encodeURIComponent(jobId)}`);
+/** GET /api/analyses/{publicId} → AnalysisResultDto */
+export function getAnalysis(publicId) {
+  return apiRequest(`/api/analyses/${encodeURIComponent(publicId)}`);
 }
 
 /**
- * Subscribe to /topic/analyses/{id}. Returns an unsubscribe function.
+ * Subscribe to /topic/analyses/{publicId}. Returns an unsubscribe function.
  * handlers: { onEvent(event), onConnect(), onDisconnect() }
  */
-export function subscribeToAnalysis(jobId, { onEvent, onConnect, onDisconnect }) {
+export function subscribeToAnalysis(publicId, { onEvent, onConnect, onDisconnect }) {
   const client = new Client({
     webSocketFactory: () => new SockJS(`${API_BASE_URL}/ws`),
     reconnectDelay: 3000,
@@ -84,7 +33,7 @@ export function subscribeToAnalysis(jobId, { onEvent, onConnect, onDisconnect })
   });
 
   client.onConnect = () => {
-    client.subscribe(`/topic/analyses/${jobId}`, (message) => {
+    client.subscribe(`/topic/analyses/${publicId}`, (message) => {
       try {
         onEvent(JSON.parse(message.body));
       } catch {
@@ -101,4 +50,73 @@ export function subscribeToAnalysis(jobId, { onEvent, onConnect, onDisconnect })
   return () => {
     client.deactivate();
   };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Auth
+// ---------------------------------------------------------------------------------------------
+
+/** POST /api/auth/otp/request { email } → 202 (same body whether or not the email exists). */
+export function requestOtp(email) {
+  return apiRequest('/api/auth/otp/request', { method: 'POST', body: { email }, auth: false });
+}
+
+/** POST /api/auth/otp/verify { email, code } → { accessToken, expiresIn, user } */
+export async function verifyOtp(email, code) {
+  return applyAuthResponse(await apiRequest('/api/auth/otp/verify', { method: 'POST', body: { email, code }, auth: false }));
+}
+
+/** POST /api/auth/google { idToken } → { accessToken, expiresIn, user } */
+export async function signInWithGoogle(idToken) {
+  return applyAuthResponse(await apiRequest('/api/auth/google', { method: 'POST', body: { idToken }, auth: false }));
+}
+
+/** POST /api/auth/logout → 204. The local session is cleared even if the call fails. */
+export async function logout() {
+  try {
+    await apiRequest('/api/auth/logout', { method: 'POST', csrf: true, auth: false });
+  } finally {
+    clearSession();
+  }
+}
+
+/** GET /api/me → { id, email, name, avatarUrl } */
+export function getMe() {
+  return apiRequest('/api/me');
+}
+
+// ---------------------------------------------------------------------------------------------
+// History
+// ---------------------------------------------------------------------------------------------
+
+function normalizeItem(item) {
+  const measured = item.measured ?? {
+    best: item.measuredBest ?? null,
+    average: item.measuredAverage ?? null,
+    worst: item.measuredWorst ?? null,
+    space: item.measuredSpace ?? null,
+  };
+  return { ...item, publicId: item.publicId ?? item.id, measured };
+}
+
+/**
+ * GET /api/me/analyses?page=&size= → { items, page, totalPages, totalElements }.
+ * Accepts Spring's Page JSON ({ content, number, totalPages, totalElements }) and its DTO form
+ * ({ content, page: { number, totalPages, totalElements } }).
+ */
+export async function listMyAnalyses({ page = 0, size = 20 } = {}) {
+  const body = await apiRequest(`/api/me/analyses?page=${page}&size=${size}`);
+  const meta = body?.page && typeof body.page === 'object' ? body.page : body ?? {};
+  const content = Array.isArray(body) ? body : body?.content ?? body?.items ?? [];
+  return {
+    items: content.map(normalizeItem),
+    page: meta.number ?? (typeof meta.page === 'number' ? meta.page : page),
+    totalPages: meta.totalPages ?? 1,
+    totalElements: meta.totalElements ?? content.length,
+  };
+}
+
+/** DELETE /api/me/analyses/{publicId} → 204 */
+export function deleteMyAnalysis(publicId) {
+  return apiRequest(`/api/me/analyses/${encodeURIComponent(publicId)}`, { method: 'DELETE' });
 }

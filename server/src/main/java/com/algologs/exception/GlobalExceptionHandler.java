@@ -49,10 +49,16 @@ public class GlobalExceptionHandler {
         return respond(ErrorResponse.of(404, "NOT_FOUND", e.getMessage()));
     }
 
+    @ExceptionHandler(AnalysisBusyException.class)
+    ResponseEntity<ErrorResponse> busy(AnalysisBusyException e) {
+        return respond(ErrorResponse.of(409, "ANALYSIS_RUNNING", e.getMessage()));
+    }
+
     @ExceptionHandler(RateLimitExceededException.class)
     ResponseEntity<ErrorResponse> rateLimited(RateLimitExceededException e) {
         return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
                 .header(HttpHeaders.RETRY_AFTER, Long.toString(e.getRetryAfterSeconds()))
+                .header("X-RateLimit-Remaining", "0")
                 .body(ErrorResponse.of(429, "RATE_LIMITED", e.getMessage()));
     }
 

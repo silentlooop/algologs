@@ -1,5 +1,6 @@
 package com.algologs.config;
 
+import java.util.regex.Pattern;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.messaging.Message;
 import org.springframework.messaging.MessageChannel;
@@ -14,12 +15,15 @@ import org.springframework.web.socket.config.annotation.WebSocketMessageBrokerCo
 
 /**
  * STOMP over WebSocket at {@code /ws} (SockJS fallback) with an in-memory broker for {@code /topic}. Progress
- * events go to {@code /topic/analyses/{id}}. Only the server publishes: client {@code SEND}s to {@code /topic}
- * are dropped so nobody can inject fake events into another user's job.
+ * events go to {@code /topic/analyses/{publicId}}. Only the server publishes: client {@code SEND}s to {@code /topic}
+ * are dropped so nobody can inject fake events, and only a single job's topic can be subscribed to.
  */
 @Configuration(proxyBeanMethods = false)
 @EnableWebSocketMessageBroker
 public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
+
+    private static final Pattern JOB_TOPIC =
+            Pattern.compile("/topic/analyses/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}");
 
     private final AnalysisProperties properties;
 
@@ -47,10 +51,16 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
             public Message<?> preSend(Message<?> message, MessageChannel channel) {
                 StompHeaderAccessor accessor = StompHeaderAccessor.wrap(message);
                 String destination = accessor.getDestination();
-                if (StompCommand.SEND.equals(accessor.getCommand())
-                        && destination != null
-                        && destination.startsWith("/topic")) {
+                if (destination == null) {
+                    return message;
+                }
+                if (StompCommand.SEND.equals(accessor.getCommand()) && destination.startsWith("/topic")) {
                     return null; // drop: topics are server-to-client only
+                }
+                // The broker matches patterns, so /topic/** would deliver everyone's results.
+                if (StompCommand.SUBSCRIBE.equals(accessor.getCommand())
+                        && !JOB_TOPIC.matcher(destination).matches()) {
+                    return null;
                 }
                 return message;
             }

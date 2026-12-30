@@ -1,6 +1,6 @@
 package com.algologs.exception;
 
-/** The client IP exceeded the per-minute or per-day analysis limit. Mapped to HTTP 429 with Retry-After. */
+/** A rate limit was exceeded. Mapped to HTTP 429 with Retry-After. */
 public class RateLimitExceededException extends RuntimeException {
 
     private final long retryAfterSeconds;

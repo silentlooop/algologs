@@ -28,6 +28,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.ToDoubleFunction;
@@ -216,7 +217,8 @@ public class AnalysisWorker implements SmartLifecycle {
             log.error("Could not start analysis {}", jobId, e);
             return;
         }
-        publisher.publishStatus(jobId, AnalysisStatus.RUNNING);
+        UUID publicId = analysis.getPublicId();
+        publisher.publishStatus(publicId, AnalysisStatus.RUNNING);
 
         AtomicReference<CompletableFuture<Optional<LlmInsight>>> insightFuture = new AtomicReference<>();
         try {
@@ -234,7 +236,7 @@ public class AnalysisWorker implements SmartLifecycle {
                 @Override
                 public void onMeasurement(MeasurementLine m) {
                     measurements.save(new Measurement(jobId, m.shape(), m.n(), m.timeMs(), m.memoryBytes()));
-                    publisher.publishMeasurement(jobId, m.shape(), m.n(), m.timeMs(), m.memoryBytes());
+                    publisher.publishMeasurement(publicId, m.shape(), m.n(), m.timeMs(), m.memoryBytes());
                 }
             });
             if (job.getClassName() == null && result.className() != null) {
@@ -322,7 +324,7 @@ public class AnalysisWorker implements SmartLifecycle {
         } catch (RuntimeException e) {
             log.error("Could not save the failure of analysis {}", job.getId(), e);
         }
-        publisher.publishError(job.getId(), code.name(), message);
+        publisher.publishError(job.getPublicId(), code.name(), message);
         log.info("Analysis {} failed: {}", job.getId(), code);
     }
 

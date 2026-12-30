@@ -6,7 +6,6 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import com.algologs.config.AnalysisProperties;
-import com.algologs.config.RateLimitConfig;
 import io.lettuce.core.RedisClient;
 import io.lettuce.core.RedisConnectionException;
 import java.time.Duration;
@@ -21,8 +20,9 @@ class RateLimiterTest {
 
     static RateLimiter limiter(RateLimitBucketStore store, int perMinute, int perDay) {
         AnalysisProperties props = mock(AnalysisProperties.class);
-        when(props.rateLimit()).thenReturn(new AnalysisProperties.RateLimit(perMinute, perDay, 1));
-        return new RateLimiter(store, new RateLimitConfig().analysisRateLimit(props), props);
+        when(props.rateLimit()).thenReturn(new AnalysisProperties.RateLimit(
+                perMinute, perDay, perMinute, perDay, 60, 1));
+        return new RateLimiter(store, props);
     }
 
     @Test
@@ -32,7 +32,7 @@ class RateLimiterTest {
         };
         RateLimiter limiter = limiter(new RateLimitBucketStore(unreachable), 1, 1);
         for (int i = 0; i < 5; i++) {
-            assertThatCode(() -> limiter.consume("1.2.3.4")).doesNotThrowAnyException();
+            assertThatCode(() -> limiter.consume(null, "c", "1.2.3.4")).doesNotThrowAnyException();
         }
     }
 
@@ -47,8 +47,8 @@ class RateLimiterTest {
             return client;
         })) {
             RateLimiter limiter = limiter(store, 1, 1);
-            assertThatCode(() -> limiter.consume("1.2.3.4")).doesNotThrowAnyException();
-            assertThatCode(() -> limiter.consume(null)).doesNotThrowAnyException();
+            assertThatCode(() -> limiter.consume(null, "c", "1.2.3.4")).doesNotThrowAnyException();
+            assertThatCode(() -> limiter.consume(1L, null, "1.2.3.4")).doesNotThrowAnyException();
             assertThat(attempts[0]).isEqualTo(2); // a failed connect is not cached
         } finally {
             client.shutdown();

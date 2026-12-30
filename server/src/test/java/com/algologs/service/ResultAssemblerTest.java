@@ -49,7 +49,7 @@ class ResultAssemblerTest {
                 new Measurement(7L, "SORTED", 16, 0.08, 0)));
         verifyNoInteractions(repo);
 
-        assertThat(dto.jobId()).isEqualTo(7L);
+        assertThat(dto.publicId()).isNotNull();
         assertThat(dto.status()).isEqualTo(AnalysisStatus.DONE);
         assertThat(dto.llmAvailable()).isTrue();
         assertThat(dto.algorithmName()).isEqualTo("Bubble Sort");

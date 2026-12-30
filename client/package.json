@@ -10,6 +10,7 @@
     },
     "dependencies": {
         "@monaco-editor/react": "^4.6.0",
+        "@react-oauth/google": "^0.13.5",
         "@stomp/stompjs": "^7.5.0",
         "@tabler/icons-react": "^3.22.0",
         "geist": "^1.7.2",

@@ -51,8 +51,11 @@ algologs:
     model: ${GEMINI_MODEL:gemini-2.5-flash}
     api-key: ${GEMINI_API_KEY:}
   rate-limit:
-    per-minute: 5
-    per-day: 50
+    user-per-minute: 20            # signed in, per user
+    user-per-day: 300
+    anon-per-minute: 3             # anonymous, per client cookie
+    anon-per-day: 30
+    ip-per-minute: 60              # safety net, always applied
     trusted-proxy-hops: ${TRUSTED_PROXY_HOPS:1} # proxies in front of the app (Railway edge = 1)
   queue:
     key: algologs:queue

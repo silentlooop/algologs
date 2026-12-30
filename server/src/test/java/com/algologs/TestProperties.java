@@ -20,7 +20,7 @@ public final class TestProperties {
                 new AnalysisProperties.Job(jobBudget),
                 new AnalysisProperties.ChildJvm(256, 16),
                 new AnalysisProperties.Llm(Duration.ofSeconds(20), 0.1, "test-model", ""),
-                new AnalysisProperties.RateLimit(5, 50, 1),
+                new AnalysisProperties.RateLimit(20, 300, 3, 30, 60, 1),
                 new AnalysisProperties.Queue("test:queue", 200),
                 new AnalysisProperties.Worker(false, 1),
                 new AnalysisProperties.StuckJobRecovery(Duration.ofMinutes(2), Duration.ofMinutes(3), 2),

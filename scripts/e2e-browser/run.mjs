@@ -2,14 +2,17 @@
 //
 //  1. Opens the landing page, edits the default `solve` example (so the result cache is not hit)
 //     and submits it with "Analyze Algorithm".
-//  2. Expects an immediate navigation to /results/:jobId, STOMP MEASUREMENT frames over the
+//  2. Expects an immediate navigation to /results/:publicId, STOMP MEASUREMENT frames over the
 //     SockJS WebSocket, and the time chart filling in point by point before the job is DONE.
-//  3. Reloads /results/:jobId and expects the same finished report (survives refresh).
+//  3. Reloads /results/:publicId and expects the same finished report (survives refresh).
 //  4. Exports JSON (downloaded file must be the analysis) and PDF (the printable report is
 //     rendered and saved as a PDF with Chromium).
+//  5. Signs in with an emailed code (read from the server log, where it is printed when no Resend
+//     key is set), analyzes, finds the job in History, reloads, deletes it and signs out.
 //
 //   CLIENT_URL   default http://localhost:5173
 //   E2E_ARTIFACTS directory for screenshots / exported files (default ./artifacts)
+import { execFileSync } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { chromium } from 'playwright';
@@ -17,6 +20,19 @@ import { chromium } from 'playwright';
 const CLIENT_URL = (process.env.CLIENT_URL || 'http://localhost:5173').replace(/\/+$/, '');
 const ARTIFACTS = path.resolve(process.env.E2E_ARTIFACTS || 'artifacts');
 const JOB_TIMEOUT_MS = 180_000;
+const RESULTS_URL = /\/results\/([0-9a-f-]{36})$/;
+const REPO_ROOT = new URL('../..', import.meta.url);
+
+/** The newest sign-in code the server printed for this address, waiting for the log to catch up. */
+async function signInCode(email) {
+  for (let i = 0; i < 20; i++) {
+    const log = execFileSync('docker', ['compose', 'logs', '--no-color', 'app'], { cwd: REPO_ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+    const codes = [...log.matchAll(new RegExp(`sign-in code for ${email} is (\\d{6})`, 'g'))];
+    if (codes.length) return codes.at(-1)[1];
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  throw new Error(`no sign-in code for ${email} in the server log`);
+}
 
 let failures = 0;
 const ok = (msg) => console.log(`  ok:   ${msg}`);
@@ -59,8 +75,8 @@ try {
   await page.keyboard.press('Enter');
 
   await page.getByRole('button', { name: /Analyze Algorithm/ }).first().click();
-  await page.waitForURL(/\/results\/\d+$/, { timeout: 15_000 });
-  const jobId = page.url().match(/\/results\/(\d+)$/)[1];
+  await page.waitForURL(RESULTS_URL, { timeout: 15_000 });
+  const jobId = page.url().match(RESULTS_URL)[1];
   ok(`navigated to /results/${jobId} right after submit`);
 
   // ------------------------------------------------------------------ live chart
@@ -99,7 +115,7 @@ try {
   const jsonPath = path.join(ARTIFACTS, download.suggestedFilename());
   await download.saveAs(jsonPath);
   const exported = JSON.parse(await readFile(jsonPath, 'utf8'));
-  check(String(exported.jobId) === jobId && exported.status === 'DONE', `JSON export ${download.suggestedFilename()} is job ${exported.jobId} (${exported.status})`);
+  check(exported.publicId === jobId && exported.status === 'DONE', `JSON export ${download.suggestedFilename()} is job ${exported.publicId} (${exported.status})`);
   check(Array.isArray(exported.timeCurve) && exported.timeCurve.length > 0, 'JSON export contains the time curve');
 
   // ------------------------------------------------------------------ PDF export
@@ -126,6 +142,51 @@ try {
   const pdf = await pdfPage.pdf({ format: 'A4' });
   await writeFile(path.join(ARTIFACTS, `algologs-analysis-${jobId}.pdf`), pdf);
   check(pdf.subarray(0, 5).toString() === '%PDF-' && pdf.length > 1000, `report saved as PDF (${pdf.length} bytes)`);
+
+  // ------------------------------------------------------------------ sign in
+  const email = `e2e-${Date.now()}@example.com`;
+  const signIn = page.getByRole('button', { name: 'Sign in', exact: true }).first();
+  const accountMenu = page.getByRole('button', { name: 'Account menu' });
+  await page.goto(`${CLIENT_URL}/#analyze`);
+  await signIn.click();
+  await page.getByLabel('Email').fill(email);
+  await page.getByRole('button', { name: 'Send code' }).click();
+  await page.getByLabel('Digit 1').waitFor();
+  await page.getByLabel('Digit 1').pressSequentially(await signInCode(email));
+  await accountMenu.waitFor({ timeout: 15_000 });
+  ok('signed in with an emailed code');
+
+  // ------------------------------------------------------------------ history
+  await page.locator('.monaco-editor').first().waitFor({ timeout: 60_000 });
+  await page.getByRole('button', { name: /Analyze Algorithm/ }).first().click();
+  await page.waitForURL(RESULTS_URL, { timeout: 15_000 });
+  const ownId = page.url().match(RESULTS_URL)[1];
+  check(ownId !== jobId, 'a signed-in analysis is a new job, not the anonymous one');
+  await exportJson.waitFor({ timeout: JOB_TIMEOUT_MS });
+
+  await accountMenu.click();
+  await page.getByRole('link', { name: 'History' }).click();
+  const row = page.locator(`a[href="/results/${ownId}"]`);
+  await row.waitFor({ timeout: 15_000 });
+  ok('the analysis is listed in History');
+
+  await page.reload();
+  await row.waitFor({ timeout: 15_000 });
+  ok('still signed in after a reload');
+  await page.screenshot({ path: path.join(ARTIFACTS, 'history.png'), fullPage: true });
+
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.getByRole('button', { name: /^Delete / }).click();
+  await page.getByText('No analyses yet.').waitFor({ timeout: 15_000 });
+  ok('deleted from History');
+
+  // ------------------------------------------------------------------ sign out
+  await accountMenu.click();
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await page.getByText('Sign in to see your history.').waitFor({ timeout: 15_000 });
+  await page.reload();
+  await page.getByText('Sign in to see your history.').waitFor({ timeout: 15_000 });
+  ok('signed out, and still signed out after a reload');
 } catch (err) {
   fail(`unexpected error: ${err.stack || err}`);
   await page.screenshot({ path: path.join(ARTIFACTS, 'failure.png'), fullPage: true }).catch(() => {});
