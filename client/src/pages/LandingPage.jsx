@@ -10,6 +10,7 @@ import Eyebrow from '../components/Eyebrow';
 import LoadingSpinner from '../components/LoadingSpinner';
 import SectionHeader from '../components/SectionHeader';
 import { useAlgorithm } from '../context/AlgorithmContext';
+import { useAuth } from '../context/AuthContext';
 
 const exampleCode = `public class BubbleSort {
     public static void solve(int[] arr) {
@@ -31,6 +32,7 @@ const algorithmOptions = ['Auto-detect', 'Sorting', 'Searching', 'Graph', 'Dynam
 export default function LandingPage() {
     const navigate = useNavigate();
     const { hash } = useLocation();
+    const { user, openSignIn } = useAuth();
     const { submittedCode, setSubmittedCode, algorithmType, setAlgorithmType } = useAlgorithm();
     const [code, setCode] = useState(submittedCode || exampleCode);
     const [selectedType, setSelectedType] = useState(algorithmType || 'Auto-detect');
@@ -56,13 +58,16 @@ export default function LandingPage() {
         setAlgorithmType(selectedType);
 
         try {
-            const { jobId } = await createAnalysis({
+            const { publicId } = await createAnalysis({
                 code: normalizedCode,
                 algorithmTypeHint: toAlgorithmTypeHint(selectedType),
             });
-            navigate(`/results/${jobId}`);
+            navigate(`/results/${publicId}`);
         } catch (error) {
-            setSubmitError(error.message || 'Could not start the analysis. Please try again.');
+            setSubmitError({
+                message: error.message || 'Could not start the analysis. Please try again.',
+                rateLimited: error.status === 429,
+            });
             setIsLoading(false);
         }
     };
@@ -189,7 +194,14 @@ export default function LandingPage() {
                             className="mt-4 flex items-start gap-2 rounded-sm border border-danger/40 bg-danger/5 px-3 py-2.5 text-[0.85rem] tracking-tight text-danger"
                         >
                             <IconAlertTriangle size={16} stroke={1.8} className="mt-0.5 shrink-0" />
-                            <span>{submitError}</span>
+                            <div>
+                                <p>{submitError.message}</p>
+                                {submitError.rateLimited && !user ? (
+                                    <Button variant="link" className="mt-1" onClick={openSignIn}>
+                                        Sign in for higher limits
+                                    </Button>
+                                ) : null}
+                            </div>
                         </div>
                     ) : null}
                 </Card>

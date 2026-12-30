@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { IconBrandGithub } from '@tabler/icons-react';
+import UserMenu from './UserMenu';
 
 export default function Navbar() {
   const { pathname } = useLocation();
@@ -60,6 +61,7 @@ export default function Navbar() {
             >
               Analyze
             </a>
+            <UserMenu />
           </nav>
         ) : (
           <nav className="flex items-center gap-6 text-base">
@@ -73,8 +75,9 @@ export default function Navbar() {
               className="inline-flex items-center gap-2 font-medium text-ink transition-colors duration-150 hover:text-[#4f5d4a]"
             >
               <IconBrandGithub size={20} stroke={1.8} />
-              <span>GitHub</span>
+              <span className="hidden sm:inline">GitHub</span>
             </a>
+            <UserMenu />
           </nav>
         )}
       </div>

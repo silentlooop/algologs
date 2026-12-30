@@ -88,7 +88,7 @@ function eventPayload(event) {
  * Loads an analysis by id and keeps it live: subscribes to the STOMP topic, fetches once on
  * connect (in case events were missed), and polls while the socket is down.
  */
-export default function useAnalysis(jobId) {
+export default function useAnalysis(publicId) {
   const [state, dispatch] = useReducer(reducer, initialState);
   const [connected, setConnected] = useState(false);
   const unsubscribeRef = useRef(null);
@@ -99,12 +99,12 @@ export default function useAnalysis(jobId) {
   useEffect(() => {
     let active = true;
     const fetchSnapshot = () =>
-      getAnalysis(jobId)
+      getAnalysis(publicId)
         .then((dto) => active && dto && dispatch({ type: 'SNAPSHOT', dto }))
         .catch((error) => active && dispatch({ type: 'LOAD_ERROR', error }));
 
     fetchSnapshot();
-    const unsubscribe = subscribeToAnalysis(jobId, {
+    const unsubscribe = subscribeToAnalysis(publicId, {
       onConnect: () => {
         if (!active) return;
         setConnected(true);
@@ -143,7 +143,7 @@ export default function useAnalysis(jobId) {
       setConnected(false);
       unsubscribe();
     };
-  }, [jobId]);
+  }, [publicId]);
 
   // Once the job is finished there is nothing more to listen for.
   useEffect(() => {
@@ -160,7 +160,7 @@ export default function useAnalysis(jobId) {
     let active = true;
     const timer = setInterval(
       () => {
-        getAnalysis(jobId)
+        getAnalysis(publicId)
           .then((dto) => active && dto && dispatch({ type: 'SNAPSHOT', dto }))
           .catch(() => {
             // Transient failure; keep polling.
@@ -172,7 +172,7 @@ export default function useAnalysis(jobId) {
       active = false;
       clearInterval(timer);
     };
-  }, [jobId, isTerminal, notFound, connected]);
+  }, [publicId, isTerminal, notFound, connected]);
 
   return { ...state, connected, isTerminal };
 }

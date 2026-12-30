@@ -101,8 +101,8 @@ function LoadingCard() {
 }
 
 export default function ResultsPage() {
-  const { jobId } = useParams();
-  const state = useAnalysis(jobId);
+  const { publicId } = useParams();
+  const state = useAnalysis(publicId);
   const { analysis, status, loadError, connected } = state;
   const points = useMemo(() => Object.values(state.points), [state.points]);
   const running = status === 'QUEUED' || status === 'RUNNING';
@@ -115,7 +115,7 @@ export default function ResultsPage() {
       loadError.status === 404 ? (
         <ErrorState
           title="Analysis not found"
-          body={`There is no analysis with id ${jobId}. It may have expired, or the link is wrong.`}
+          body={`There is no analysis with id ${publicId}. It may have expired, or the link is wrong.`}
         />
       ) : (
         <ErrorState title="Could not load this analysis" body={loadError.message}>
@@ -171,7 +171,7 @@ export default function ResultsPage() {
       <section className="relative z-10 mx-auto max-w-[1100px] px-4 py-10 sm:px-6 lg:px-8">
         <SectionHeader
           className="mb-8"
-          eyebrow={`Analysis #${jobId}`}
+          eyebrow={`Analysis #${publicId.slice(0, 8)}`}
           title="complexity report"
           actions={
             <Button variant="secondary" to="/#analyze">

@@ -13,7 +13,7 @@ function download(filename, content, type) {
 }
 
 export function exportJson(analysis) {
-  download(`algologs-analysis-${analysis.jobId}.json`, JSON.stringify(analysis, null, 2), 'application/json');
+  download(`algologs-analysis-${analysis.publicId}.json`, JSON.stringify(analysis, null, 2), 'application/json');
 }
 
 const escapeHtml = (value) =>
@@ -51,7 +51,7 @@ function reportHtml(analysis) {
     ['Space', 'space'],
   ];
 
-  return `<!doctype html><html><head><meta charset="utf-8"><title>algologs report #${escapeHtml(analysis.jobId)}</title>
+  return `<!doctype html><html><head><meta charset="utf-8"><title>algologs report #${escapeHtml(analysis.publicId)}</title>
 <style>
 @font-face{font-family:'Geist Sans';src:url('${origin}/fonts/geist-sans/Geist-Variable.woff2') format('woff2');font-weight:100 900}
 @font-face{font-family:'Geist Pixel Square';src:url('${origin}/fonts/geist-pixel/GeistPixel-Square.woff2') format('woff2')}
@@ -70,7 +70,7 @@ td{padding:6px 8px;border-top:1px solid #D8CFBF}
 .logo{font-family:'Geist Pixel Square',monospace;font-size:14px;float:right}
 </style></head><body>
 <span class="logo">algologs</span>
-<p class="eyebrow">Analysis #${escapeHtml(analysis.jobId)}${analysis.finishedAt ? ` · ${escapeHtml(new Date(analysis.finishedAt).toLocaleString())}` : ''}</p>
+<p class="eyebrow">Analysis #${escapeHtml(analysis.publicId)}${analysis.finishedAt ? ` · ${escapeHtml(new Date(analysis.finishedAt).toLocaleString())}` : ''}</p>
 <h1>${escapeHtml(title)}</h1>
 <div>${llm && analysis.category ? `<span class="chip">${escapeHtml(formatCategory(analysis.category))}</span>` : ''}${verification ? `<span class="chip">${escapeHtml(verification)}</span>` : ''}${
     analysis.confidence !== null && analysis.confidence !== undefined
