@@ -66,5 +66,10 @@ algologs:
     max-retries: 2
   result-cache:
     ttl: 7d
+  auth:
+    jwt-secret: ${JWT_SECRET:}                 # required, at least 32 characters
+    google-client-id: ${GOOGLE_CLIENT_ID:}
+    resend-api-key: ${RESEND_API_KEY:}         # empty: codes are printed to the log
+    email-from: ${EMAIL_FROM:Algologs <onboarding@resend.dev>}
   cors:
     allowed-origins: ${CORS_ALLOWED_ORIGINS:https://algologs-client.vercel.app,http://localhost:5173,http://localhost:4173}
